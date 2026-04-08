@@ -1,0 +1,256 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import * as pdfjsLib from 'pdfjs-dist';
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+import { useSlideStore } from '@/store/useSlideStore';
+import { logger } from '@/utils/logger';
+import { uploadProjectPDF } from '@/actions/projectActions';
+
+export default function PdfViewer() {
+  const { setPdfDoc, setTotalPages, setCurrentSlideIndex, addPageText, clearPagesText, initSlideData, currentSlideIndex, totalPages, activeProjectId, hasSourcePdf, setHasSourcePdf } = useSlideStore();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isRendering, setIsRendering] = useState(false);
+  const [canvases, setCanvases] = useState<number[]>([]);
+
+  useEffect(() => {
+    if (hasSourcePdf && totalPages === 0 && !isRendering && activeProjectId) {
+      setIsRendering(true);
+      fetch(`/api/pdf/${activeProjectId}`)
+        .then(res => res.arrayBuffer())
+        .then(buffer => {
+          const typedarray = new Uint8Array(buffer);
+          return pdfjsLib.getDocument({ data: typedarray }).promise;
+        })
+        .then(async (doc) => {
+          setPdfDoc(doc as any);
+          setTotalPages(doc.numPages);
+          const cachedPagesText = useSlideStore.getState().pagesText;
+          const pages = [];
+
+          if (cachedPagesText.length >= doc.numPages) {
+            // Memory is cached properly - Skip heavy text parsing!
+            for (let i = 1; i <= doc.numPages; i++) pages.push(i);
+            logger.success(`저장소에서 ${doc.numPages}장 PDF 및 캐시된 텍스트 로드 완료 (초고속 재진입)`);
+          } else {
+             // Need to parse (either old project or corrupted text cache)
+             const textItems = [];
+             for (let i = 1; i <= doc.numPages; i++) {
+               const page = await doc.getPage(i);
+               const textContent = await page.getTextContent();
+               const text = textContent.items.map((item: any) => item.str).join(' ');
+               textItems.push({ page: i, text });
+               pages.push(i);
+             }
+             useSlideStore.getState().setPagesText(textItems);
+             logger.success(`저장소에서 ${doc.numPages}장 PDF 복원 및 텍스트 리파싱 완료`);
+          }
+
+          setCanvases(pages);
+          setCurrentSlideIndex(1);
+          setIsRendering(false);
+        })
+        .catch(err => {
+          logger.error(`PDF 복구 에러: ${err.message}`);
+          setIsRendering(false);
+        });
+    }
+  }, [hasSourcePdf, totalPages, activeProjectId]);
+
+  useEffect(() => {
+    if (!containerRef.current || canvases.length === 0) return;
+    
+    // To prevent bouncing and skipping, we track intersection ratios of all visible elements
+    const visibilityRefs = new Map<number, number>();
+    
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        const pageNum = parseInt((entry.target as HTMLElement).dataset.page || "1");
+        if (entry.isIntersecting) {
+          visibilityRefs.set(pageNum, entry.intersectionRatio);
+        } else {
+          visibilityRefs.delete(pageNum);
+        }
+      });
+
+      let maxRatio = 0;
+      let targetPage = -1;
+      visibilityRefs.forEach((ratio, page) => {
+        // Add a slight bias to the topmost visible element to feel more natural scrolling down
+        const adjustedRatio = ratio + (1 / page) * 0.001; 
+        if (adjustedRatio > maxRatio) {
+          maxRatio = adjustedRatio;
+          targetPage = page;
+        }
+      });
+
+      if (targetPage !== -1) {
+        setCurrentSlideIndex(targetPage);
+      }
+    }, { 
+      root: containerRef.current, 
+      threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    });
+    
+    const canvasElements = containerRef.current.querySelectorAll('.pdf-page-canvas');
+    canvasElements.forEach(el => observer.observe(el));
+    return () => observer.disconnect();
+  }, [canvases, setCurrentSlideIndex]);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsRendering(true);
+    setCanvases([]);
+    clearPagesText();
+    logger.info(`PDF 로드 시작: ${file.name}`);
+    const reader = new FileReader();
+    reader.onload = async function (evt) {
+      try {
+        const typedarray = new Uint8Array(evt.target?.result as ArrayBuffer);
+        const doc = await pdfjsLib.getDocument({ data: typedarray }).promise;
+        setPdfDoc(doc as any);
+        setTotalPages(doc.numPages);
+        const pages = [];
+        const textItems = [];
+        for (let i = 1; i <= doc.numPages; i++) {
+          const page = await doc.getPage(i);
+          const textContent = await page.getTextContent();
+          const text = textContent.items.map((item: any) => item.str).join(' ');
+          textItems.push({ page: i, text });
+          initSlideData(i);
+          pages.push(i);
+        }
+        
+        useSlideStore.getState().setPagesText(textItems);
+
+        setCanvases(pages);
+        setCurrentSlideIndex(1);
+        setIsRendering(false);
+        logger.success(`총 ${doc.numPages}장 렌더링 및 텍스트 파싱 완료`);
+
+        if (activeProjectId) {
+           const formData = new FormData();
+           formData.append("file", file);
+           await uploadProjectPDF(activeProjectId, formData);
+           setHasSourcePdf(true);
+           logger.success("PDF 원본을 프로젝트 저장소에 백업했습니다.");
+        }
+      } catch (err: any) {
+        logger.error(`PDF 에러: ${err.message}`);
+        setIsRendering(false);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+  
+  return (
+    <div className="w-1/2 flex flex-col h-full border-r border-slate-200 bg-slate-50">
+        <div className="flex justify-between items-center p-4 bg-white border-b border-slate-200 shrink-0 shadow-sm z-10 w-full">
+            <h2 className="text-lg font-bold text-slate-700 flex items-center">
+                <i className="fa-solid fa-file-pdf mr-2 text-red-500"></i>
+                <span>PDF 뷰어</span>
+            </h2>
+
+            <div className="flex items-center gap-3">
+                <button 
+                  onClick={() => fileInputRef.current?.click()}
+                  className="bg-blue-50 text-blue-600 px-3 py-1.5 rounded-lg text-xs font-bold border border-blue-200 hover:bg-blue-100 transition-colors"
+                >
+                    <i className="fa-solid fa-upload mr-1"></i> 파일 열기
+                </button>
+                <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-1.5 rounded-lg border border-slate-200">
+                    {isRendering ? "분석중..." : (totalPages > 0 ? `총 ${totalPages}장` : '총 0장')}
+                </span>
+            </div>
+        </div>
+
+        <div ref={containerRef} id="pdf-scroll-container" className="flex-1 overflow-y-auto p-6 flex flex-col items-center relative bg-slate-100/50">
+            <input type="file" ref={fileInputRef} accept="application/pdf" className="hidden" onChange={handleFileUpload} />
+
+            {totalPages === 0 && !isRendering && (
+              <div 
+                  id="pdf-placeholder"
+                  className="text-center text-slate-400 mt-20 flex flex-col items-center cursor-pointer hover:text-blue-500 transition-colors group"
+                  onClick={() => fileInputRef.current?.click()}
+              >
+                  <div className="w-20 h-20 bg-slate-200 rounded-full flex items-center justify-center mb-4 group-hover:bg-blue-100 transition-colors">
+                      <i className="fa-solid fa-arrow-up-from-bracket text-3xl text-slate-400 group-hover:text-blue-500 transition-colors"></i>
+                  </div>
+                  <p className="font-bold text-slate-600 text-lg mb-1 group-hover:text-blue-600 transition-colors">여기를 눌러 PDF를 업로드하세요</p>
+                  <p className="text-sm">여러 장의 슬라이드가 세로로 나열됩니다.</p>
+              </div>
+            )}
+            
+            {isRendering && (
+                <div className="m-auto flex flex-col items-center">
+                    <div style={{border: '3px solid #f3f3f3', borderTop: '3px solid #3b82f6', borderRadius: '50%', width:'16px', height: '16px', animation: 'spin 1s linear infinite', display: 'inline-block'}}></div>
+                    <p className="mt-4 text-slate-500 text-xs font-medium">로딩 중...</p>
+                </div>
+            )}
+
+            <div className="w-full flex-col items-center">
+               {canvases.map(pageNum => (
+                 <PdfCanvas key={pageNum} pageNum={pageNum} isActive={currentSlideIndex === pageNum} />
+               ))}
+            </div>
+            {totalPages !== 0 && <div className="h-10 w-full shrink-0"></div>}
+        </div>
+    </div>
+  );
+}
+
+function PdfCanvas({ pageNum, isActive }: { pageNum: number, isActive: boolean }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pdfDoc = useSlideStore(state => state.pdfDoc);
+  
+  useEffect(() => {
+      let renderTask: any;
+      let isCancelled = false;
+
+      if (pdfDoc && canvasRef.current) {
+          const fetchPage = async () => {
+             const page = await pdfDoc.getPage(pageNum);
+             if (isCancelled) return;
+             const viewport = page.getViewport({ scale: 1.5 });
+             const canvas = canvasRef.current;
+             if (!canvas) return;
+             const ctx = canvas.getContext('2d');
+             if (!ctx) return;
+             canvas.height = viewport.height;
+             canvas.width = viewport.width;
+
+             renderTask = page.render({ canvasContext: ctx, viewport });
+             try {
+               await renderTask.promise;
+             } catch (err: any) {
+               if (err.name !== 'RenderingCancelledException') {
+                 console.error(err);
+               }
+             }
+          };
+          fetchPage().catch(console.error);
+      }
+      return () => { 
+        isCancelled = true;
+        if (renderTask) {
+          renderTask.cancel(); 
+        }
+      };
+  }, [pdfDoc, pageNum]);
+
+  return (
+      <div className="pdf-wrapper w-full flex justify-center mb-8 relative group">
+          <canvas 
+              ref={canvasRef}
+              data-page={pageNum}
+              className={`max-w-[95%] h-auto shadow-[0_10px_30px_rgba(0,0,0,0.1)] bg-white border-2 transition-all duration-300 pdf-page-canvas rounded-xl cursor-pointer hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.15)] ${isActive ? 'ring-4 ring-blue-500 border-transparent' : 'border-slate-300'}`}
+              onClick={() => canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+          ></canvas>
+          <div className="absolute top-4 left-6 bg-slate-900/80 text-white text-xs px-3 py-1 rounded-full font-bold backdrop-blur-sm pointer-events-none shadow-md border border-white/10">
+              Slide {pageNum}
+          </div>
+      </div>
+  );
+}

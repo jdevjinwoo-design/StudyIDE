@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 스마트 학습 플랫폼 v10 (1-by-1 & Async Ready)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';</script>
+
+    <style>
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        .markdown-body h1,
+        .markdown-body h2,
+        .markdown-body h3 {
+            font-weight: 700;
+            color: #1e293b;
+            margin-top: 1.5em;
+            margin-bottom: 0.5em;
+        }
+
+        .markdown-body h1 {
+            font-size: 1.5em;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 0.3em;
+        }
+
+        .markdown-body h2 {
+            font-size: 1.25em;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 0.2em;
+        }
+
+        .markdown-body h3 {
+            font-size: 1.1em;
+            color: #3b82f6;
+        }
+
+        .markdown-body ul {
+            list-style-type: disc;
+            padding-left: 1.5em;
+            margin-bottom: 1em;
+            color: #334155;
+        }
+
+        .markdown-body ol {
+            list-style-type: decimal;
+            padding-left: 1.5em;
+            margin-bottom: 1em;
+            color: #334155;
+        }
+
+        .markdown-body li {
+            margin-bottom: 0.3em;
+        }
+
+        .markdown-body p {
+            margin-bottom: 1em;
+            line-height: 1.6;
+            color: #334155;
+        }
+
+        .markdown-body strong {
+            font-weight: 600;
+            color: #0f172a;
+        }
+
+        .markdown-body blockquote {
+            border-left: 4px solid #cbd5e1;
+            padding-left: 1em;
+            color: #64748b;
+            font-style: italic;
+            background: #f8fafc;
+            padding: 0.5em 1em;
+            margin-bottom: 1em;
+        }
+
+        .markdown-body code {
+            background: #f1f5f9;
+            padding: 0.2em 0.4em;
+            border-radius: 3px;
+            font-size: 0.9em;
+            font-family: monospace;
+            color: #ef4444;
+        }
+
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 16px;
+            height: 16px;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+        }
+
+        @keyframes spin {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+
+        .debug-text {
+            font-family: 'Consolas', 'Monaco', monospace;
+            font-size: 0.75rem;
+        }
+    </style>
+</head>
+
+<body class="bg-slate-200 h-screen flex flex-col overflow-hidden text-slate-800 font-sans">
+
+    <!-- 상단 섹션 -->
+    <div class="flex-1 flex flex-col md:flex-row overflow-hidden bg-white shadow-sm z-10">
+
+        <!-- 좌측: 슬라이드 뷰어 -->
+        <div class="w-full md:w-1/2 flex flex-col h-full border-r border-slate-200 bg-slate-50">
+            <div
+                class="flex justify-between items-center p-4 bg-white border-b border-slate-200 shrink-0 shadow-sm z-10">
+                <h2 class="text-lg font-bold text-slate-700 flex items-center">
+                    <i class="fa-solid fa-file-pdf mr-2 text-red-500"></i>
+                    <span>PDF 뷰어</span>
+                </h2>
+
+                <div class="flex items-center gap-3">
+                    <button onclick="document.getElementById('pdf-upload').click()"
+                        class="bg-blue-50 text-blue-600 px-3 py-1.5 rounded-lg text-xs font-bold border border-blue-200 hover:bg-blue-100 transition-colors">
+                        <i class="fa-solid fa-upload mr-1"></i> 파일 열기
+                    </button>
+                    <span
+                        class="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-1.5 rounded-lg border border-slate-200"
+                        id="slide-indicator">총 0장</span>
+                </div>
+            </div>
+
+            <div id="pdf-scroll-container"
+                class="flex-1 overflow-y-auto p-6 flex flex-col items-center relative bg-slate-100/50">
+                <input type="file" id="pdf-upload" accept="application/pdf" class="hidden"
+                    onchange="handlePDFUpload(event)">
+
+                <div id="pdf-placeholder"
+                    class="text-center text-slate-400 mt-20 flex flex-col items-center cursor-pointer hover:text-blue-500 transition-colors group"
+                    onclick="document.getElementById('pdf-upload').click()">
+                    <div
+                        class="w-20 h-20 bg-slate-200 rounded-full flex items-center justify-center mb-4 group-hover:bg-blue-100 transition-colors">
+                        <i
+                            class="fa-solid fa-arrow-up-from-bracket text-3xl text-slate-400 group-hover:text-blue-500 transition-colors"></i>
+                    </div>
+                    <p class="font-bold text-slate-600 text-lg mb-1 group-hover:text-blue-600 transition-colors">여기를 눌러
+                        PDF를 업로드하세요</p>
+                    <p class="text-sm">여러 장의 슬라이드가 세로로 나열됩니다.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 우측: 탭 및 콘텐츠 -->
+        <div class="w-full md:w-1/2 flex flex-col h-full relative bg-white shadow-[-4px_0_15px_rgba(0,0,0,0.03)] z-20">
+            <div id="toast-container" class="absolute top-4 right-4 z-50 flex flex-col gap-2"></div>
+
+            <div class="flex border-b border-slate-200 bg-slate-50 overflow-x-auto shrink-0 relative px-2 pt-2">
+                <button onclick="switchTab('summary')" id="tab-summary"
+                    class="px-4 py-3 font-bold text-sm text-blue-600 border-b-2 border-blue-600 bg-white rounded-t-lg">내용
+                    정리</button>
+                <button onclick="switchTab('ai')" id="tab-ai"
+                    class="px-4 py-3 font-medium text-sm text-slate-500 border-b-2 border-transparent hover:text-blue-600 hover:bg-white rounded-t-lg transition-colors">AI
+                    (스레드)</button>
+                <button onclick="switchTab('quiz')" id="tab-quiz"
+                    class="px-4 py-3 font-medium text-sm text-slate-500 border-b-2 border-transparent hover:text-blue-600 hover:bg-white rounded-t-lg transition-colors">Quiz</button>
+
+                <span id="api-queue-status"
+                    class="hidden absolute right-4 top-4 text-[10px] bg-amber-100 text-amber-800 px-2 py-1 rounded-full font-bold shadow-sm">
+                    <i class="fa-solid fa-hourglass-half mr-1 animate-pulse"></i> API Queue: <span
+                        id="queue-count">0</span>
+                </span>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-5" id="content-area">
+                <div id="view-summary" class="h-full flex flex-col">
+                    <div id="global-metadata-panel"
+                        class="hidden mb-5 p-4 bg-indigo-50 border border-indigo-100 rounded-xl shrink-0 shadow-sm">
+                        <h4 class="text-xs font-bold text-indigo-800 mb-2 flex items-center"><i
+                                class="fa-solid fa-diagram-project mr-2"></i>전체 프레젠테이션 흐름 분석</h4>
+                        <p id="global-overview" class="text-sm text-indigo-900 leading-relaxed"></p>
+                    </div>
+
+                    <div class="flex justify-between items-center mb-3 shrink-0 pb-2 border-b border-slate-100">
+                        <h3 class="font-bold text-slate-800 text-lg flex items-center">
+                            <span
+                                class="bg-blue-100 text-blue-700 w-6 h-6 rounded-full inline-flex items-center justify-center text-xs mr-2 shadow-sm"
+                                id="current-slide-label">1</span>
+                            현재 슬라이드 정리
+                        </h3>
+                        <span id="slide-analysis-status"
+                            class="text-[10px] bg-slate-200 text-slate-600 px-2.5 py-1 rounded-full font-bold">분석
+                            대기</span>
+                    </div>
+
+                    <div id="summary-content"
+                        class="markdown-body text-sm bg-slate-50/50 rounded-lg p-4 flex-1 overflow-y-auto border border-slate-100">
+                        <div class="text-center text-slate-400 mt-10 flex flex-col items-center">
+                            <i class="fa-regular fa-folder-open text-3xl mb-3 text-slate-300"></i>
+                            <p>좌측에서 PDF를 로드한 뒤 하단의<br><strong class="text-slate-500">순차적 상세 분석</strong>을 실행하세요.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="view-ai" class="hidden h-full flex flex-col relative">
+                    <div id="ai-thread-list-view" class="h-full flex flex-col">
+                        <h3 class="font-bold text-slate-800 text-lg mb-4 shrink-0 border-b border-slate-100 pb-2">슬라이드
+                            맞춤 질의응답</h3>
+                        <div id="thread-list" class="flex-1 overflow-y-auto space-y-3 mb-4"></div>
+                        <button onclick="createNewAIThread()"
+                            class="w-full shrink-0 bg-slate-800 text-white font-medium py-3.5 rounded-xl hover:bg-slate-700 shadow-sm disabled:opacity-50 transition-all flex items-center justify-center"
+                            id="btn-new-thread" disabled>
+                            <i class="fa-solid fa-plus mr-2"></i> 현재 슬라이드 내용 질문하기
+                        </button>
+                    </div>
+
+                    <div id="ai-chat-view" class="hidden h-full flex flex-col absolute inset-0 bg-white z-10">
+                        <div class="flex items-center pb-3 mb-4 border-b border-slate-100 shrink-0">
+                            <button onclick="backToThreadList()"
+                                class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center mr-3 transition-colors"><i
+                                    class="fa-solid fa-arrow-left"></i></button>
+                            <h3 id="current-thread-title" class="font-bold text-slate-800 truncate text-base">Thread
+                            </h3>
+                        </div>
+                        <div id="chat-messages" class="flex-1 overflow-y-auto space-y-5 mb-4 px-1"></div>
+                        <div
+                            class="relative shrink-0 mt-auto bg-slate-50 rounded-xl border border-slate-200 shadow-sm focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-400 transition-all p-1">
+                            <textarea id="ai-chat-input" rows="2"
+                                class="w-full bg-transparent p-3 pr-12 text-sm focus:outline-none resize-none"
+                                placeholder="궁금한 점을 자세히 적어주세요..."></textarea>
+                            <button onclick="sendChatMessage()"
+                                class="absolute right-3 bottom-3 w-8 h-8 bg-blue-600 text-white rounded-full hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center transition-colors"
+                                id="btn-send-chat">
+                                <i class="fa-solid fa-arrow-up text-sm"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="view-quiz" class="hidden h-full flex flex-col">
+                    <div class="flex bg-slate-100 p-1 rounded-lg mb-5 shrink-0">
+                        <button onclick="switchQuizTab('solve')" id="qtab-solve"
+                            class="flex-1 py-1.5 text-sm font-bold bg-white text-blue-600 rounded shadow-sm">문제풀이</button>
+                        <button onclick="switchQuizTab('incorrect')" id="qtab-incorrect"
+                            class="flex-1 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-700 rounded transition-colors">오답
+                            리포트</button>
+                    </div>
+
+                    <div id="qview-solve" class="flex-1 flex flex-col h-full overflow-hidden">
+                        <div class="flex gap-2 mb-4 shrink-0">
+                            <input type="text" id="quiz-requirement" placeholder="요구사항 (예: 난이도 중, 응용 문제)"
+                                class="flex-1 border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500 shadow-sm">
+                            <button onclick="generateQuiz()"
+                                class="bg-indigo-600 text-white px-5 py-2.5 rounded-lg text-sm hover:bg-indigo-700 font-bold shadow-sm min-w-[80px] disabled:opacity-50 transition-colors"
+                                id="btn-gen-quiz" disabled>생성</button>
+                        </div>
+                        <div id="quiz-container" class="flex-1 overflow-y-auto px-1"></div>
+                    </div>
+
+                    <div id="qview-incorrect"
+                        class="hidden flex-1 overflow-y-auto bg-red-50/20 rounded-lg flex flex-col p-4">
+                        <button onclick="analyzeVulnerability()"
+                            class="w-full bg-white border border-indigo-200 text-indigo-700 px-4 py-3 rounded-lg font-bold mb-4 shadow-sm hover:bg-indigo-50 transition-colors flex items-center justify-center"
+                            id="btn-analysis">
+                            <i class="fa-solid fa-wand-magic-sparkles mr-2"></i> 기저 원리 취약점 AI 분석 실행
+                        </button>
+                        <div id="analysis-content"
+                            class="text-sm text-slate-700 leading-relaxed markdown-body mb-6 bg-indigo-50/50 p-4 rounded-lg border border-indigo-100">
+                        </div>
+                        <h4 class="font-bold text-slate-800 text-sm mb-3 border-b border-slate-200 pb-2">누적 오답 노트</h4>
+                        <div id="incorrect-list" class="space-y-3 px-1 pb-4"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 하단 섹션 (데이터 제어 및 디버그) - 폴딩 UI 적용 -->
+    <div id="bottom-panel"
+        class="h-56 flex bg-white border-t border-slate-300 shrink-0 relative z-30 shadow-[0_-5px_20px_rgba(0,0,0,0.05)] transition-all duration-300">
+
+        <!-- 폴딩 토글 버튼 -->
+        <button onclick="toggleBottomPanel()"
+            class="absolute -top-7 left-1/2 -translate-x-1/2 bg-white border border-slate-300 border-b-0 rounded-t-xl px-6 py-1 text-slate-500 hover:text-blue-600 shadow-[0_-3px_5px_rgba(0,0,0,0.03)] z-40 transition-colors">
+            <i id="panel-toggle-icon" class="fa-solid fa-chevron-down"></i>
+        </button>
+
+        <div class="w-full md:w-1/3 border-r border-slate-200 p-5 flex flex-col bg-slate-50/50 overflow-hidden">
+            <h3 class="font-bold text-sm text-slate-800 mb-4 flex justify-between items-center shrink-0">
+                <span><i class="fa-solid fa-gears text-slate-500 mr-2"></i>파이프라인 제어</span>
+                <span id="global-status"
+                    class="text-[10px] bg-slate-200 px-2 py-1 rounded-full text-slate-600 font-medium">대기중</span>
+            </h3>
+
+            <div class="space-y-4 flex-1 pr-2 overflow-y-auto">
+                <div>
+                    <input type="password" id="api-key-input"
+                        class="w-full border border-slate-300 rounded-lg p-2.5 text-xs focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none shadow-sm"
+                        placeholder="Google Gemini API Key">
+                </div>
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <span class="text-[10px] font-bold text-slate-500">전체 분석 진행률</span>
+                        <div class="text-right">
+                            <span id="progress-text" class="text-[10px] font-bold text-blue-600">0%</span>
+                        </div>
+                    </div>
+                    <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden shadow-inner mb-1">
+                        <div id="progress-bar" class="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                            style="width: 0%"></div>
+                    </div>
+                    <!-- 진행 현황 고도화 텍스트 -->
+                    <div id="progress-detail" class="text-[10px] text-slate-500 text-right truncate">대기 중</div>
+                </div>
+            </div>
+
+            <button onclick="triggerSequentialUpdate()" id="btn-update"
+                class="mt-auto w-full shrink-0 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-3 px-4 rounded-xl text-sm transition-all shadow-md flex justify-center items-center">
+                <i class="fa-solid fa-play mr-2"></i> 순차적 상세 분석 파이프라인 가동
+            </button>
+        </div>
+
+        <div class="w-full md:w-2/3 bg-slate-900 p-4 flex flex-col relative overflow-hidden">
+            <div
+                class="absolute top-0 left-0 w-full bg-slate-800/80 backdrop-blur border-b border-slate-700 px-4 py-1.5 flex justify-between items-center z-10 shrink-0">
+                <span class="text-[10px] text-slate-400 font-bold tracking-widest font-mono">DEBUG CONSOLE</span>
+                <button onclick="document.getElementById('debug-console').innerHTML=''"
+                    class="text-xs text-slate-500 hover:text-white transition-colors"><i
+                        class="fa-solid fa-trash-can"></i></button>
+            </div>
+            <div id="debug-console"
+                class="flex-1 mt-7 overflow-y-auto debug-text text-emerald-400 space-y-1.5 pb-2 pr-2 font-mono leading-relaxed">
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 시스템 설정 및 아키텍처 준비 (Async Ready)
+        // ==========================================
+        const CONFIG = {
+            TARGET_MODEL: "gemini-3-flash-preview", // 성능과 비용 최적화 (Flash 모델)
+            IS_TIER_1: true // 향후 Tier 1 결제 완료 시 이 값을 true로 변경하세요.
+            // true로 변경 시 4.5초 대기열을 완전히 우회하여 비동기 병렬 버스트(Burst) 요청을 수행합니다.
+        };
+
+        const injectedApiKey = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : "";
+
+        // 폴딩 패널 제어 함수
+        function toggleBottomPanel() {
+            const panel = document.getElementById('bottom-panel');
+            const icon = document.getElementById('panel-toggle-icon');
+            if (panel.classList.contains('h-56')) {
+                panel.classList.replace('h-56', 'h-0');
+                icon.classList.replace('fa-chevron-down', 'fa-chevron-up');
+            } else {
+                panel.classList.replace('h-0', 'h-56');
+                icon.classList.replace('fa-chevron-up', 'fa-chevron-down');
+            }
+        }
+
+        function log(msg, type = 'info', data = null) {
+            const time = new Date().toLocaleTimeString('en-GB', { hour12: false, fractionalSecondDigits: 3 });
+            const consoleEl = document.getElementById('debug-console');
+            let color = type === 'error' ? 'text-red-400 font-bold' : (type === 'warn' ? 'text-yellow-400' : 'text-blue-300');
+            const dataStr = data ? (typeof data === 'object' ? JSON.stringify(data).substring(0, 80) + '...' : data) : '';
+            consoleEl.innerHTML += `<div class="border-b border-slate-800/50 pb-1"><span class="text-slate-500 mr-2">[${time}]</span><span class="${color} mr-2">[${type.toUpperCase()}]</span><span class="text-slate-300">${msg}</span> <span class="text-slate-500">${dataStr}</span></div>`;
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+            console.log(`[${time}] [${type.toUpperCase()}] ${msg}`, data || '');
+        }
+
+        // ==========================================
+        // 유틸리티: 검증 기반 확정적 JSON 파서 (v2)
+        // ==========================================
+        function extractSafeJSON(text) {
+            if (!text) return "";
+            const firstBrace = text.indexOf('{');
+            const firstBracket = text.indexOf('[');
+            const lastBrace = text.lastIndexOf('}');
+            const lastBracket = text.lastIndexOf(']');
+
+            let startIdx = -1;
+            if (firstBrace !== -1 && firstBracket !== -1) startIdx = Math.min(firstBrace, firstBracket);
+            else if (firstBrace !== -1) startIdx = firstBrace;
+            else if (firstBracket !== -1) startIdx = firstBracket;
+
+            const endIdx = Math.max(lastBrace, lastBracket);
+
+            if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+                let candidate = text.substring(startIdx, endIdx + 1).trim();
+                return candidate;
+            }
+            return text;
+        }
+
+        // ==========================================
+        // Queue Manager (직렬/병렬 분기 대응)
+        // ==========================================
+        class ApiQueueManager {
+            constructor() {
+                this.queue = [];
+                this.isProcessing = false;
+                this.cooldownMs = 4500; // Free Tier 안전 간격
+                this.lastRequestTime = 0;
+            }
+            async enqueue(prompt, isJson = false) {
+                return new Promise((resolve, reject) => {
+                    this.queue.push({ prompt, isJson, resolve, reject });
+                    this.updateUI();
+                    this.processQueue();
+                });
+            }
+            async processQueue() {
+                if (this.isProcessing || this.queue.length === 0) return;
+                this.isProcessing = true;
+                const wait = Math.max(0, this.cooldownMs - (Date.now() - this.lastRequestTime));
+                if (wait > 0) await new Promise(r => setTimeout(r, wait));
+                const task = this.queue.shift();
+                this.updateUI();
+                this.lastRequestTime = Date.now();
+                try {
+                    const res = await this.executeFetch(task.prompt, task.isJson);
+                    task.resolve(res);
+                } catch (e) { task.reject(e); } finally {
+                    this.isProcessing = false;
+                    this.processQueue();
+                }
+            }
+            // Bypass 함수: Tier 1 모드일 때 대기열을 거치지 않고 즉시 fetch 실행
+            async executeDirect(prompt, isJson = false) {
+                return await this.executeFetch(prompt, isJson);
+            }
+            async executeFetch(prompt, isJson) {
+                const key = document.getElementById('api-key-input').value.trim() || injectedApiKey;
+                if (!key) throw new Error("API Key 누락");
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/${CONFIG.TARGET_MODEL}:generateContent?key=${key}`;
+                const payload = { contents: [{ parts: [{ text: prompt }] }] };
+
+                const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                if (!response.ok) throw new Error((await response.json()).error?.message || "HTTP Error");
+                return (await response.json()).candidates?.[0]?.content?.parts?.[0]?.text;
+            }
+            updateUI() {
+                document.getElementById('queue-count').innerText = this.queue.length;
+                document.getElementById('api-queue-status').classList.toggle('hidden', this.queue.length === 0);
+            }
+        }
+        const apiManager = new ApiQueueManager();
+
+        // 전역 상태 관리
+        const state = {
+            pdfDoc: null, totalPages: 0, currentSlideIndex: 1, pagesText: [], globalMetadata: { overview: "데이터 없음" }, slidesData: {}
+        };
+
+        // ==========================================
+        // PDF 세로 스크롤 렌더링 & Intersection Observer
+        // ==========================================
+        let slideObserver;
+
+        function initObserver() {
+            if (slideObserver) slideObserver.disconnect();
+
+            slideObserver = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        const pageNum = parseInt(entry.target.dataset.page);
+                        if (state.currentSlideIndex !== pageNum) {
+                            state.currentSlideIndex = pageNum;
+
+                            document.querySelectorAll('.pdf-page-canvas').forEach(c => {
+                                c.classList.remove('ring-4', 'ring-blue-500', 'border-transparent');
+                                c.classList.add('border-slate-300');
+                            });
+                            entry.target.classList.remove('border-slate-300');
+                            entry.target.classList.add('ring-4', 'ring-blue-500', 'border-transparent');
+
+                            document.getElementById('current-slide-label').innerText = pageNum;
+                            bindSlideDataToUI(pageNum);
+                        }
+                    }
+                });
+            }, { root: document.getElementById('pdf-scroll-container'), threshold: 0.5 });
+        }
+
+        async function handlePDFUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            document.getElementById('slide-indicator').innerText = "분석중...";
+            document.getElementById('pdf-placeholder').classList.add('hidden');
+            const container = document.getElementById('pdf-scroll-container');
+
+            container.querySelectorAll('.pdf-wrapper').forEach(el => el.remove());
+            log(`PDF 로드 시작: ${file.name}`, "info");
+
+            const reader = new FileReader();
+            reader.onload = async function (evt) {
+                try {
+                    const typedarray = new Uint8Array(evt.target.result);
+                    state.pdfDoc = await pdfjsLib.getDocument({ data: typedarray }).promise;
+                    state.totalPages = state.pdfDoc.numPages;
+                    state.pagesText = [];
+
+                    document.getElementById('slide-indicator').innerText = `총 ${state.totalPages}장`;
+                    initObserver();
+
+                    for (let i = 1; i <= state.totalPages; i++) {
+                        const page = await state.pdfDoc.getPage(i);
+                        const textContent = await page.getTextContent();
+                        state.pagesText.push({ page: i, text: textContent.items.map(item => item.str).join(' ') });
+
+                        state.slidesData[i] = {
+                            status: 'pending', summary: "상세 분석이 필요합니다.", relation: "",
+                            aiThreads: [], quiz: { questions: [], incorrect: [], report: "" }
+                        };
+
+                        const wrapper = document.createElement('div');
+                        wrapper.className = "pdf-wrapper w-full flex justify-center mb-8 relative group";
+
+                        const cvs = document.createElement('canvas');
+                        cvs.className = "max-w-[95%] h-auto shadow-[0_10px_30px_rgba(0,0,0,0.1)] bg-white border-2 border-slate-300 transition-all duration-300 pdf-page-canvas rounded-xl cursor-pointer hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.15)]";
+                        cvs.dataset.page = i;
+                        cvs.onclick = () => {
+                            wrapper.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        };
+
+                        const badge = document.createElement('div');
+                        badge.className = "absolute top-4 left-6 bg-slate-900/80 text-white text-xs px-3 py-1 rounded-full font-bold backdrop-blur-sm pointer-events-none shadow-md border border-white/10";
+                        badge.innerText = `Slide ${i}`;
+
+                        wrapper.appendChild(cvs);
+                        wrapper.appendChild(badge);
+                        container.appendChild(wrapper);
+
+                        const ctx = cvs.getContext('2d');
+                        const vp = page.getViewport({ scale: 1.5 });
+                        cvs.height = vp.height; cvs.width = vp.width;
+                        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+                        slideObserver.observe(cvs);
+                    }
+
+                    log(`총 ${state.totalPages}장 렌더링 및 텍스트 파싱 완료`, "success");
+
+                    state.currentSlideIndex = 1;
+                    const firstCanvas = container.querySelector('canvas[data-page="1"]');
+                    if (firstCanvas) {
+                        firstCanvas.classList.remove('border-slate-300');
+                        firstCanvas.classList.add('ring-4', 'ring-blue-500', 'border-transparent');
+                    }
+                    bindSlideDataToUI(1);
+
+                } catch (err) {
+                    log(`PDF 에러: ${err.message}`, "error", err);
+                    alert("PDF 파싱 에러");
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // ==========================================
+        // 1-by-1 순차 파이프라인 (Tier 1 비동기 분기 포함)
+        // 작동 원리: LLM의 병합 편향 방지를 위해 슬라이드 1장당 1개의 요청을 매핑합니다.
+        // ==========================================
+        async function triggerSequentialUpdate() {
+            if (state.totalPages === 0) return alert("먼저 PDF를 업로드하세요.");
+            const btn = document.getElementById('btn-update');
+            btn.disabled = true;
+            btn.innerHTML = `<div class="loader mr-2 !border-white !border-t-transparent"></div> 파이프라인 가동 중...`;
+
+            try {
+                // Phase 1: Global Context (동일 유지)
+                updateProgress(5, "Phase 1: 글로벌 매핑", "전체 문서 맥락 추출 중...");
+                const allText = state.pagesText.map(p => `[Slide ${p.page}]\n${p.text}`).join('\n\n');
+
+                const phase1Prompt = `당신은 방대한 교육 자료의 논리적 뼈대를 추출하는 '커리큘럼 설계 분석기'입니다. 
+[분석 미션]
+1. Core Objective: 가장 높은 층위의 교육 목적
+2. Logical Flow: 서론-본론-결론의 논리 전개 방식
+3. Architecture Mapping: 전체 맥락을 3문장 이내로 정리
+
+[응답 규격 - CRITICAL]
+오직 아래 스키마의 순수 JSON 본체만 반환하십시오. 마크다운 백틱 금지.
+{
+  "globalContext": "여기에 전체 구조 관통 3문장 요약"
+}
+\n[문서 전체 텍스트]\n${allText}`;
+
+                let phase1Res = await apiManager.enqueue(phase1Prompt, false);
+                try {
+                    const cleanJsonStr = extractSafeJSON(phase1Res);
+                    state.globalMetadata.overview = JSON.parse(cleanJsonStr).globalContext;
+                } catch (e) {
+                    log("Phase 1 JSON 파싱 실패", "error", phase1Res);
+                    throw e;
+                }
+
+                document.getElementById('global-metadata-panel').classList.remove('hidden');
+                document.getElementById('global-overview').innerText = state.globalMetadata.overview;
+                log("Phase 1 (Global Context) 도출 완료", "success");
+
+                // Phase 2: 1-by-1 단일 슬라이드 처리 로직
+                // (Tier 1 스위치에 따라 직렬 큐 / 비동기 병렬 배열 처리로 분기)
+                log(`Phase 2 시작 모드: ${CONFIG.IS_TIER_1 ? "비동기 병렬 (Burst)" : "순차 대기열 (Sequential)"}`, "info");
+
+                const processSingleSlide = async (slideObj) => {
+                    const phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하는 분석 엔진입니다. 
+
+[분석 미션]
+전체 문맥: ${state.globalMetadata.overview}
+
+위 맥락을 바탕으로 다음 [${slideObj.page}번] 슬라이드 단 1장에 대해서만 심층 분석을 수행하세요.
+1. Underlying Principle: 이 개념이 왜 존재하고 기저에서 어떻게 작동하는지 설명할 것.
+2. Logical Reasoning: 이 개념이 결여될 경우 발생하는 결함을 설명할 것.
+3. Deep Analysis: 최소 10문장 이상, 15문장 내외의 상세 텍스트로 작성할 것.
+
+[슬라이드 ${slideObj.page} 텍스트]
+${slideObj.text}
+
+[응답 규격 - CRITICAL]
+오직 아래의 단일 JSON 객체 구조만 반환하십시오.
+{
+  "page": ${slideObj.page},
+  "summary": "마크다운 형식을 포함한 상세 분석 텍스트",
+  "relation": "전체 흐름 상 이 슬라이드의 역할"
+}
+
+[데이터 안전 가이드]
+- summary 내부의 실제 줄바꿈은 반드시 JSON 표준 이스케이프(\n)를 사용하십시오.
+- 따옴표 이스케이프(\")를 철저히 준수하십시오.`;
+
+                    let res;
+                    if (CONFIG.IS_TIER_1) {
+                        res = await apiManager.executeDirect(phase2Prompt, false);
+                    } else {
+                        res = await apiManager.enqueue(phase2Prompt, false);
+                    }
+
+                    try {
+                        const cleanJson = extractSafeJSON(res);
+                        const slideData = JSON.parse(cleanJson);
+
+                        if (state.slidesData[slideData.page]) {
+                            state.slidesData[slideData.page].status = 'analyzed';
+                            state.slidesData[slideData.page].summary = slideData.summary;
+                            state.slidesData[slideData.page].relation = slideData.relation;
+                        }
+                        log(`[Slide ${slideData.page}] 분석 완료`, "success", `길이: ${slideData.summary.length}자`);
+
+                        // 현재 보고 있는 슬라이드면 즉시 UI 갱신
+                        if (state.currentSlideIndex === slideData.page) {
+                            bindSlideDataToUI(state.currentSlideIndex);
+                        }
+                    } catch (e) {
+                        log(`[Slide ${slideObj.page}] 파싱 실패`, "error", res);
+                    }
+                };
+
+                if (CONFIG.IS_TIER_1) {
+                    // 비동기 병렬 처리 (Tier 1 전용 - 모든 슬라이드를 동시에 발사)
+                    updateProgress(50, "Phase 2: 비동기 병렬 분석 중", `총 ${state.totalPages}장 동시 연산 중...`);
+                    const promises = state.pagesText.map(p => processSingleSlide(p));
+                    await Promise.all(promises); // 모든 병렬 작업이 끝날 때까지 대기
+                } else {
+                    // 순차적 처리 (Free Tier - 1장씩 큐에 적재하여 처리)
+                    for (let i = 0; i < state.pagesText.length; i++) {
+                        const slideObj = state.pagesText[i];
+                        updateProgress(10 + Math.floor(((i + 1) / state.totalPages) * 90), "Phase 2: 단일 슬라이드 분석 중", `현재 ${slideObj.page} / ${state.totalPages} 번 슬라이드 처리 중...`);
+                        await processSingleSlide(slideObj);
+                    }
+                }
+
+                updateProgress(100, "분석 완료", "모든 슬라이드에 대한 1:1 연산이 종료되었습니다.");
+                log("모든 슬라이드 분석 처리 종료", "success");
+
+                document.getElementById('btn-new-thread').disabled = false;
+                document.getElementById('btn-gen-quiz').disabled = false;
+
+            } catch (error) {
+                log(`프로세스 실패: ${error.message}`, "error", error);
+                document.getElementById('global-status').innerText = "오류 발생";
+                document.getElementById('global-status').className = "text-[10px] bg-red-100 px-2 py-1 rounded text-red-700";
+                document.getElementById('progress-detail').innerText = "파이프라인이 중단되었습니다.";
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<i class="fa-solid fa-play mr-2"></i> 순차적 상세 분석 파이프라인 가동`;
+            }
+        }
+
+        function updateProgress(percent, title, detailText) {
+            document.getElementById('progress-bar').style.width = `${percent}%`;
+            document.getElementById('progress-text').innerText = `${Math.floor(percent)}%`;
+            document.getElementById('global-status').innerText = title;
+            document.getElementById('progress-detail').innerText = detailText;
+            document.getElementById('global-status').className = "text-[10px] bg-yellow-100 px-2 py-1 rounded-full text-yellow-700 font-bold animate-pulse";
+            if (percent === 100) document.getElementById('global-status').className = "text-[10px] bg-green-100 px-2 py-1 rounded-full text-green-700 font-bold shadow-sm";
+        }
+
+        // ==========================================
+        // UI 연동 (스크롤 포커스 대응)
+        // ==========================================
+        function bindSlideDataToUI(slideNum) {
+            const data = state.slidesData[slideNum];
+            if (!data) return;
+
+            const statusBadge = document.getElementById('slide-analysis-status');
+            if (data.status === 'analyzed') {
+                statusBadge.innerText = "AI 분석 완료";
+                statusBadge.className = "text-[10px] bg-blue-100 text-blue-700 px-2.5 py-1 rounded-full font-bold border border-blue-200";
+            } else {
+                statusBadge.innerText = "분석 대기 중";
+                statusBadge.className = "text-[10px] bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full font-bold border border-slate-200";
+            }
+
+            const relationBlock = data.relation ? `> **맥락 및 관계:** ${data.relation}\n\n` : '';
+
+            // 리터럴 \n 강제 치환 적용
+            const cleanedSummary = data.summary.replace(/\\n/g, '\n');
+            document.getElementById('summary-content').innerHTML = marked.parse(relationBlock + cleanedSummary);
+
+            state.currentThreadId = null;
+            document.getElementById('ai-chat-view').classList.add('hidden');
+            document.getElementById('ai-thread-list-view').classList.remove('hidden');
+
+            document.getElementById('thread-list').innerHTML = data.aiThreads.map(t => `
+                <div class="p-4 border border-slate-200 rounded-xl mb-3 cursor-pointer hover:border-blue-300 hover:shadow-md transition-all bg-white group" onclick="openThread(${t.id})">
+                    <div class="font-bold text-sm text-slate-800 group-hover:text-blue-600 transition-colors"><i class="fa-regular fa-message text-blue-400 mr-2"></i>${t.title}</div>
+                </div>
+            `).join('');
+
+            if (data.quiz.questions.length > 0) {
+                document.getElementById('quiz-container').innerHTML = data.quiz.questions.map(q => `
+                    <div class="border border-slate-200 p-5 rounded-xl bg-white mb-4 shadow-sm">
+                        <p class="font-bold text-slate-800 mb-4 leading-relaxed"><span class="text-blue-600 mr-1">Q.</span> ${q.question}</p>
+                        <div class="space-y-2 mb-4">
+                            ${q.options.map((o, i) => `<label class="flex items-start gap-3 p-3 border border-slate-100 hover:bg-blue-50 cursor-pointer rounded-lg transition-colors has-[:checked]:border-blue-400 has-[:checked]:bg-blue-50"><input type="radio" name="q_${slideNum}_${q.id}" value="${i}" class="mt-1 text-blue-600 focus:ring-blue-500"> <span class="text-sm text-slate-700">${o}</span></label>`).join('')}
+                        </div>
+                        <button onclick="submitQuiz('${q.id}')" class="w-full bg-slate-800 text-white font-bold px-4 py-3 text-sm rounded-lg hover:bg-slate-700 transition-colors shadow-sm">제출하기</button>
+                        <div id="res_${q.id}" class="mt-3 hidden p-4 text-sm rounded-lg border"></div>
+                    </div>
+                `).join('');
+            } else {
+                document.getElementById('quiz-container').innerHTML = `<div class="text-center text-slate-400 mt-16 flex flex-col items-center"><i class="fa-solid fa-clipboard-question text-3xl mb-3 text-slate-300"></i><p>생성된 퀴즈가 없습니다.</p></div>`;
+            }
+            updateIncorrect();
+            document.getElementById('analysis-content').innerHTML = data.quiz.report ? marked.parse(data.quiz.report) : '<p class="text-slate-400 text-center">오답 리포트가 없습니다.</p>';
+        }
+
+        function switchTab(id) {
+            ['summary', 'ai', 'quiz'].forEach(t => {
+                const btn = document.getElementById(`tab-${t}`);
+                btn.classList.toggle('border-blue-600', t === id);
+                btn.classList.toggle('text-blue-600', t === id);
+                btn.classList.toggle('font-bold', t === id);
+                btn.classList.toggle('text-slate-500', t !== id);
+                btn.classList.toggle('border-transparent', t !== id);
+                document.getElementById(`view-${t}`).classList.toggle('hidden', t !== id);
+            });
+        }
+        function switchQuizTab(id) {
+            ['solve', 'incorrect'].forEach(t => {
+                const btn = document.getElementById(`qtab-${t}`);
+                btn.classList.toggle('bg-white', t === id);
+                btn.classList.toggle('text-blue-600', t === id);
+                btn.classList.toggle('shadow-sm', t === id);
+                btn.classList.toggle('text-slate-500', t !== id);
+                document.getElementById(`qview-${t}`).classList.toggle('hidden', t !== id);
+                if (t === 'solve') document.getElementById(`qview-${t}`).classList.toggle('flex', t === id);
+            });
+        }
+
+        // ==========================================
+        // 개별 통신 (채팅, 퀴즈)
+        // ==========================================
+        function createNewAIThread() {
+            const data = state.slidesData[state.currentSlideIndex];
+            if (data.status !== 'analyzed') return alert("이 슬라이드의 분석이 완료되지 않았습니다.");
+            const id = Date.now();
+            data.aiThreads.push({ id, title: "새로운 질문 스레드", msgs: [] });
+            openThread(id);
+        }
+        function openThread(id) {
+            state.currentThreadId = id;
+            document.getElementById('ai-thread-list-view').classList.add('hidden');
+            document.getElementById('ai-chat-view').classList.remove('hidden');
+            renderChat();
+        }
+        function backToThreadList() { bindSlideDataToUI(state.currentSlideIndex); }
+
+        async function sendChatMessage() {
+            const val = document.getElementById('ai-chat-input').value.trim();
+            if (!val || !state.currentThreadId) return;
+            const data = state.slidesData[state.currentSlideIndex];
+            const thread = data.aiThreads.find(t => t.id === state.currentThreadId);
+            thread.msgs.push({ role: 'user', text: val });
+            if (thread.msgs.length === 1) thread.title = val.substring(0, 15) + '...';
+            document.getElementById('ai-chat-input').value = '';
+            renderChat();
+
+            const hist = thread.msgs.map(m => `${m.role}: ${m.text}`).join('\n');
+            const prompt = `컨텍스트:\n${data.summary}\n\n대화:\n${hist}\n\n마지막 질문에 기저 원리로 답해.`;
+            try {
+                const res = await apiManager.enqueue(prompt, false);
+                thread.msgs.push({ role: 'model', text: res });
+            } catch (e) { thread.msgs.push({ role: 'model', text: `오류: ${e.message}` }); }
+            renderChat();
+        }
+
+        function renderChat() {
+            const thread = state.slidesData[state.currentSlideIndex].aiThreads.find(t => t.id === state.currentThreadId);
+            document.getElementById('current-thread-title').innerText = thread.title;
+            document.getElementById('chat-messages').innerHTML = thread.msgs.map(m => `
+                <div class="flex w-full ${m.role === 'user' ? 'justify-end' : 'justify-start'}">
+                    <div class="max-w-[85%] p-3.5 text-sm shadow-sm ${m.role === 'user' ? 'bg-blue-600 text-white rounded-2xl rounded-tr-none' : 'bg-white border border-slate-200 text-slate-800 rounded-2xl rounded-tl-none markdown-body'}">
+                        ${m.role === 'user' ? m.text : marked.parse(m.text)}
+                    </div>
+                </div>
+            `).join('');
+            const chatDiv = document.getElementById('chat-messages');
+            chatDiv.scrollTop = chatDiv.scrollHeight;
+        }
+
+        async function generateQuiz() {
+            const data = state.slidesData[state.currentSlideIndex];
+            if (data.status !== 'analyzed') return alert("분석 대기중입니다.");
+            let req = document.getElementById('quiz-requirement').value.trim() || "기저 원리 객관식";
+            document.getElementById('btn-gen-quiz').disabled = true;
+            document.getElementById('quiz-container').innerHTML = `<div class="text-center mt-10"><div class="loader"></div></div>`;
+
+            const prompt = `현재 문맥: ${data.summary}\n전체: ${state.globalMetadata.overview}
+            
+퀴즈 생성 요구:${req}
+절대 너의 추론 과정을 텍스트로 적지 마. 오직 \`\`\`json 블록 안에 결과만 출력해.
+
+[JSON 스키마]
+[{"id":"q_${Date.now()}","question":"..","options":[".."],"answerIndex":0,"explanation":".."}]`;
+
+            try {
+                let res = await apiManager.enqueue(prompt, false);
+                try {
+                    const cleanJsonStr = extractSafeJSON(res);
+                    data.quiz.questions = JSON.parse(cleanJsonStr);
+                } catch (e) {
+                    log("퀴즈 JSON 파싱 실패", "error", res);
+                    throw e;
+                }
+                bindSlideDataToUI(state.currentSlideIndex);
+            } catch (e) {
+                document.getElementById('quiz-container').innerHTML = `<span class="text-red-500">생성 실패: ${e.message}</span>`;
+            }
+            document.getElementById('btn-gen-quiz').disabled = false;
+        }
+
+        function submitQuiz(qId) {
+            const data = state.slidesData[state.currentSlideIndex];
+            const sel = document.querySelector(`input[name="q_${state.currentSlideIndex}_${qId}"]:checked`);
+            if (!sel) return alert("보기를 선택하세요.");
+            const q = data.quiz.questions.find(x => x.id === qId);
+            const isCor = parseInt(sel.value) === q.answerIndex;
+            const resEl = document.getElementById(`res_${qId}`);
+
+            resEl.classList.remove('hidden');
+            document.querySelectorAll(`input[name="q_${state.currentSlideIndex}_${qId}"]`).forEach(el => el.disabled = true);
+
+            if (isCor) {
+                resEl.className = "mt-4 p-4 text-sm rounded-lg bg-green-50 border border-green-200 text-green-900";
+                resEl.innerHTML = `<b class="flex items-center text-green-700 mb-1"><i class="fa-solid fa-check-circle mr-1"></i>정답입니다.</b>${q.explanation}`;
+            } else {
+                resEl.className = "mt-4 p-4 text-sm rounded-lg bg-red-50 border border-red-200 text-red-900";
+                resEl.innerHTML = `<b class="flex items-center text-red-700 mb-1"><i class="fa-solid fa-xmark-circle mr-1"></i>오답입니다.</b>${q.explanation}`;
+                if (!data.quiz.incorrect.find(x => x.id === qId)) {
+                    data.quiz.incorrect.push({ ...q, wrongPick: q.options[sel.value] });
+                    updateIncorrect();
+                }
+            }
+        }
+
+        function updateIncorrect() {
+            const list = state.slidesData[state.currentSlideIndex].quiz.incorrect;
+            document.getElementById('incorrect-list').innerHTML = list.map(q => `
+                <div class="border border-slate-200 p-4 rounded-xl bg-white shadow-sm text-sm">
+                    <p class="font-bold text-slate-800 mb-3 leading-snug">Q. ${q.question}</p>
+                    <p class="text-red-600 bg-red-50/50 p-2 rounded-lg mb-1.5 border border-red-100 flex items-start"><i class="fa-solid fa-xmark mt-1 mr-2 opacity-50"></i><span>${q.wrongPick}</span></p>
+                    <p class="text-emerald-700 bg-emerald-50/50 p-2 rounded-lg border border-emerald-100 flex items-start"><i class="fa-solid fa-check mt-1 mr-2 opacity-50"></i><span>${q.options[q.answerIndex]}</span></p>
+                </div>
+            `).join('');
+        }
+
+        async function analyzeVulnerability() {
+            const data = state.slidesData[state.currentSlideIndex];
+            if (!data.quiz.incorrect.length) return alert("오답 데이터가 없습니다.");
+            document.getElementById('btn-analysis').innerText = "AI 추론 가동 중...";
+            const str = data.quiz.incorrect.map(q => `Q:${q.question} / 정답:${q.options[q.answerIndex]}`).join('\n');
+            try {
+                const res = await apiManager.enqueue(`오답 기반 기저 원리 취약점 분석:\n${str}`, false);
+                data.quiz.report = res;
+                document.getElementById('analysis-content').innerHTML = marked.parse(res);
+            } catch (e) { log("분석 오류", "error", e.message); }
+            document.getElementById('btn-analysis').innerHTML = `<i class="fa-solid fa-wand-magic-sparkles mr-2"></i>기저 원리 취약점 AI 분석 실행`;
+        }
+
+        window.onload = () => {
+            marked.use({ breaks: true, gfm: true });
+            log(`초기화 완료. (모델: ${CONFIG.TARGET_MODEL}, 병렬 모드: ${CONFIG.IS_TIER_1})`, 'info');
+        };
+    </script>
+</body>
+
+</html>

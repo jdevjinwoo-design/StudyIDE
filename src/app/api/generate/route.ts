@@ -1,0 +1,38 @@
+import { NextResponse } from 'next/server';
+
+export async function POST(req: Request) {
+    try {
+        const body = await req.json();
+        const { prompt, customKey } = body;
+        
+        // Use provided custom key from control panel, otherwise fallback to local ENV.
+        const apiKey = customKey || process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+            return NextResponse.json({ error: "API Key is missing. Apply via ENV or Settings." }, { status: 400 });
+        }
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+        const payload = { contents: [{ parts: [{ text: prompt }] }] };
+
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            return NextResponse.json({ error: data.error?.message || "Google API Error" }, { status: response.status });
+        }
+
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!text) {
+             return NextResponse.json({ error: "Empty candidate text" }, { status: 500 });
+        }
+        return NextResponse.json({ text });
+
+    } catch (error: any) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+}

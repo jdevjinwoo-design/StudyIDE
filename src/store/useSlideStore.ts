@@ -21,6 +21,7 @@ export interface SlideData {
   status: 'pending' | 'analyzed';
   summary: string;
   relation: string;
+  transcript?: string;
   aiThreads: any[];
   quiz: {
     questions: QuizQuestion[];
@@ -122,11 +123,13 @@ export const useSlideStore = create<SlideStore>((set) => ({
     slidesData: {
       ...state.slidesData,
       [page]: {
+        ...state.slidesData[page],
         status: 'pending',
         summary: "상세 분석이 필요합니다.",
         relation: "",
-        aiThreads: [],
-        quiz: { questions: [], incorrect: [], report: "" }
+        transcript: state.slidesData[page]?.transcript || "",
+        aiThreads: state.slidesData[page]?.aiThreads || [],
+        quiz: state.slidesData[page]?.quiz || { questions: [], incorrect: [], report: "" }
       }
     }
   })),

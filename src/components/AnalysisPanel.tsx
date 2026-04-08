@@ -7,12 +7,13 @@ import rehypeKatex from 'rehype-katex';
 
 export default function AnalysisPanel() {
     const { currentSlideIndex, globalMetadata, slidesData } = useSlideStore();
-    const [activeTab, setActiveTab] = useState<'summary'|'ai'|'quiz'>('summary');
+    const [activeTab, setActiveTab] = useState<'summary'|'transcript'|'ai'|'quiz'>('summary');
     
     const currentData = slidesData[currentSlideIndex] || {
         status: 'pending',
         summary: "좌측에서 PDF를 로드한 뒤 하단의 **순차적 상세 분석**을 실행하세요.",
         relation: "",
+        transcript: "",
         aiThreads: [],
         quiz: { questions: [], incorrect: [], report: "" }
     };
@@ -27,13 +28,14 @@ export default function AnalysisPanel() {
             <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto shrink-0 relative px-2 pt-2">
                 {[
                     { id: 'summary', label: '내용 정리' },
+                    { id: 'transcript', label: '강의록' },
                     { id: 'ai', label: 'AI (스레드)' },
                     { id: 'quiz', label: 'Quiz' }
                 ].map(tab => (
                     <button 
                         key={tab.id}
-                        onClick={() => setActiveTab(tab.id as 'summary'|'ai'|'quiz')}
-                        className={`px-4 py-3 text-sm rounded-t-lg transition-colors border-b-2 ${activeTab === tab.id ? 'font-bold text-blue-600 border-blue-600 bg-white' : 'font-medium text-slate-500 border-transparent hover:text-blue-600 hover:bg-white'}`}
+                        onClick={() => setActiveTab(tab.id as 'summary'|'transcript'|'ai'|'quiz')}
+                        className={`px-4 py-3 text-sm rounded-t-lg transition-colors border-b-2 ${activeTab === tab.id ? 'font-bold text-blue-600 border-blue-600 bg-white' : 'font-medium text-slate-500 border-transparent hover:text-blue-600 hover:bg-white whitespace-nowrap'}`}
                     >
                         {tab.label}
                     </button>
@@ -78,6 +80,35 @@ export default function AnalysisPanel() {
                                 <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                                   {finalMarkdown}
                                 </ReactMarkdown>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {activeTab === 'transcript' && (
+                    <div className="h-full flex flex-col">
+                        <div className="flex justify-between items-center mb-4 shrink-0 pb-2 border-b border-slate-100">
+                            <h3 className="font-bold text-slate-800 text-lg flex items-center">
+                                <span className="bg-green-100 text-green-700 w-6 h-6 rounded-full inline-flex items-center justify-center text-xs mr-2 shadow-sm">
+                                    <i className="fa-solid fa-microphone-lines"></i>
+                                </span>
+                                실제 수업 대본
+                            </h3>
+                            <span className={`text-[10px] px-2.5 py-1 rounded-full font-bold ${currentData.transcript ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-600'}`}>
+                                {currentData.transcript ? '매핑 완료' : '대본 없음'}
+                            </span>
+                        </div>
+                        
+                        <div className="text-base leading-loose bg-slate-50/50 rounded-lg p-5 flex-1 overflow-y-auto border border-slate-100">
+                            {!currentData.transcript ? (
+                                <div className="text-center text-slate-400 mt-10 flex flex-col items-center">
+                                    <i className="fa-regular fa-comment-dots text-3xl mb-3 text-slate-300"></i>
+                                    <p className="text-sm">현재 슬라이드에 매핑된 강의 스크립트가 없습니다.<br/>좌측 패널에서 대본(.txt)을 업로드하고 매핑해주세요.</p>
+                                </div>
+                            ) : (
+                                <div className="text-slate-700 whitespace-pre-wrap font-medium">
+                                    {currentData.transcript}
+                                </div>
                             )}
                         </div>
                     </div>

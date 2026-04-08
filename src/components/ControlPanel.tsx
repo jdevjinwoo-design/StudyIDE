@@ -27,44 +27,61 @@ export default function ControlPanel() {
 [분석 미션]
 1. Core Objective: 가장 높은 층위의 교육 목적
 2. Logical Flow: 서론-본론-결론의 논리 전개 방식
-3. Architecture Mapping: 전체 맥락을 3문장 이내로 정리
+3. Architecture Mapping: 전체 흐름을 챕터 단위로 목차 매핑
 
 [응답 규격 - CRITICAL]
 오직 아래 스키마의 순수 JSON 본체만 반환하십시오. 마크다운 백틱 금지.
 {
-"globalContext": "여기에 전체 구조 관통 3문장 요약"
+"globalContext": "여기에 전체 구조 관통 3문장 요약",
+"chapters": [
+  { "chapter_name": "챕터명", "slides": "시작~끝번호", "core_concept": "해당 챕터의 핵심 개념" }
+]
 }
 \n[문서 전체 텍스트]\n${allText}`;
 
             let phase1Res = await apiManager.enqueue(phase1Prompt);
             const cleanJsonStr = extractSafeJSON(phase1Res);
-            const globalContext = JSON.parse(cleanJsonStr).globalContext;
-            setGlobalOverview(globalContext);
-            logger.success("Phase 1 (Global Context) 도출 완료");
+            const parsedPhase1 = JSON.parse(cleanJsonStr);
+            const globalContext = parsedPhase1.globalContext;
+            const chapterMapStr = JSON.stringify(parsedPhase1.chapters, null, 2);
+            
+            const combinedOverview = `[전체 요약]\n${globalContext}\n\n[목차 흐름도]\n${chapterMapStr}`;
+            setGlobalOverview(combinedOverview);
+            logger.success("Phase 1 (Global Context & Chapter Map) 도출 완료");
 
             logger.info(`Phase 2 시작 모드: ${isTier1() ? "비동기 병렬 (Burst)" : "순차 대기열 (Sequential)"}`);
 
             const processSingleSlide = async (slideObj: any) => {
+                const currentIndex = pagesText.findIndex(p => p.page === slideObj.page);
+                const prevSlide = currentIndex > 0 ? pagesText[currentIndex - 1] : null;
+                const nextSlide = currentIndex < pagesText.length - 1 ? pagesText[currentIndex + 1] : null;
+                const slideTranscript = useSlideStore.getState().slidesData[slideObj.page]?.transcript || '';
+
                 const phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하는 분석 엔진입니다. 
 
-[분석 미션]
-전체 문맥: ${globalContext}
+[거시적 문맥 (목차 지도)]
+전체 요약: ${globalContext}
+전체 목차 흐름도(Chapter Map):
+${chapterMapStr}
 
-위 맥락을 바탕으로 다음 [${slideObj.page}번] 슬라이드 단 1장에 대해서만 심층 분석을 수행하세요.
+위 거시적 문맥(목차 지도)을 바탕으로, 다음 [${slideObj.page}번] 슬라이드가 목차 상 어디에 위치하는지 파악하며 단 1장에 대해서만 심층 분석을 수행하세요.
 1. Logical Reasoning: 이 개념이 슬라이드에서 갖는 의의와 의미를 설명할 것.
-2. Deep Analysis: 슬라이드의 내용을 바탕으로 내용을 상세분석할 것. 해당 슬라이드 내용의 특성을 분석하여 이에 맞는 deep analysis 를 제공할 것. 분량은 슬라이드의 정보량에 맞게 조절하시오. 연습문제가 있다면 문제별로 풀이방법을 제시하시오. 풀이방법은 최대한 pdf 내용에 입각하여 설명하시오.
-3. Principle: PPT 내 개념이 왜 존재하고 기저에서 어떻게 작동하는지 설명할 것.
- 
+2. Deep Analysis: 슬라이드의 내용을 바탕으로 내용을 상세분석할 것. 분량은 슬라이드의 정보량에 맞게 조절하시오. 연습문제 풀이방식이 있다면 포함시킬 것.
+3. Principle & Flow: PPT 내 개념이 기저에서 어떻게 작동하는지 설명하고, 특히 앞서 제공된 "목차 지도"를 기반으로 앞/뒤 챕터와 어떻게 논리적으로 이어지는지 인과관계를 Deep Analysis 끝부분에 반드시 덧붙일 것.
 
-[슬라이드 ${slideObj.page} 텍스트]
+${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 참고용 텍스트 (맥락만 파악할 것)]\n${prevSlide.text}\n` : ''}
+[현재 타겟 슬라이드 ${slideObj.page} 텍스트]
 ${slideObj.text}
+${nextSlide ? `\n[다음 슬라이드 ${nextSlide.page} 참고용 텍스트 (맥락만 파악할 것)]\n${nextSlide.text}\n` : ''}
+
+${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n${slideTranscript}\n\n-> 교수님이 특별히 강조한 뉘앙스, 비유(Analogy), 혹은 시험에 나올 법한 포인트가 대본에 있다면, 이를 "Deep Analysis" 와 "Logical Reasoning" 에 최우선으로 적극 반영하십시오.\n` : ''}
 
 [응답 규격 - CRITICAL]
 오직 아래의 단일 JSON 객체 구조만 반환하십시오.
 {
 "page": ${slideObj.page},
 "summary": "마크다운 형식을 포함한 상세 분석 텍스트",
-"relation": "전체 흐름 상 이 슬라이드의 역할"
+"relation": "거시적 구조(목차 지도) 속에서 이 슬라이드가 맡은 구체적인 역할과 앞뒤 인과관계"
 }`;
 
                 let res;
@@ -116,6 +133,107 @@ ${slideObj.text}
         }
     };
 
+    const handleTranscriptUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (totalPages === 0) {
+            alert("먼저 좌측 상단 패널에서 PDF를 업로드하여 전체 슬라이드 구조를 생성해주세요.");
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+            const text = ev.target?.result as string;
+            await runTranscriptMapping(text);
+        };
+        reader.readAsText(file);
+    };
+
+    const runTranscriptMapping = async (text: string) => {
+        if (!apiKey) {
+            alert("Gemini API 키를 먼저 입력해주세요.");
+            return;
+        }
+
+        try {
+            setPipelineStatus(true, 10, "대본 파싱 중", "대본 분석 및 청크 분할 중...");
+            
+            // Chunking
+            let chunks = text.split(/\n\n+/).map(t => t.trim()).filter(t => t.length > 10);
+            if (chunks.length < 5) {
+                const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+                chunks = [];
+                let currentChunk = "";
+                for(let s of sentences) {
+                    currentChunk += s + " ";
+                    if (currentChunk.length > 300) {
+                        chunks.push(currentChunk.trim());
+                        currentChunk = "";
+                    }
+                }
+                if (currentChunk.trim().length > 0) chunks.push(currentChunk.trim());
+            }
+
+            const transcriptData = chunks.map((c, idx) => `[청크 ${idx+1}]\n${c}`).join('\n\n');
+            const slideFullData = pagesText.map(p => `[Slide ${p.page}]\n${p.text}`).join('\n');
+
+            const mappingPrompt = `당신은 강의 내용을 분석해 슬라이드에 타이밍을 맞춰주는 매핑 엔진입니다.
+아래에 열거된 [교수 강의 대본 청크]들과 [프레젠테이션 슬라이드 내용]이 주어집니다.
+대본의 내용을 파악하여, 각 대본 청크가 논리적으로 어느 슬라이드 페이지 번호에 해당하는지 매핑하십시오.
+하나의 슬라이드가 여러 대본 청크를 가질 수 있습니다.
+
+[응답 규격 - CRITICAL]
+오직 순수 JSON 본체만 반환하십시오. 마크다운 백틱 금지. 거절 구문 금지.
+{
+  "mappings": {
+    "1": [1, 2],
+    "2": [3, 4, 5]
+  }
+}
+
+[교수 강의 대본 청크]
+${transcriptData}
+
+[프레젠테이션 슬라이드 내용]
+${slideFullData}`;
+
+            setPipelineStatus(true, 40, "AI 대본 인덱스 매핑", `총 ${chunks.length}개의 대본 청크를 매핑 중입니다... (10~30초 소요)`);
+            
+            let res;
+            if (isTier1()) {
+                res = await apiManager.executeDirect(mappingPrompt);
+            } else {
+                res = await apiManager.enqueue(mappingPrompt);
+            }
+
+            const cleanJsonStr = extractSafeJSON(res);
+            const parsed = JSON.parse(cleanJsonStr);
+            const mappings = parsed.mappings || {};
+
+            setPipelineStatus(true, 80, "매핑 병합 중", "매핑된 데이터를 슬라이드에 결합하고 있습니다.");
+
+            for(const slidePageStr of Object.keys(mappings)) {
+                const pageNum = parseInt(slidePageStr);
+                const chunkIds = mappings[slidePageStr] || [];
+                
+                const mappedText = chunkIds
+                    .map((id: number) => chunks[id - 1])
+                    .filter((c: string) => c)
+                    .join('\n\n');
+                
+                if (mappedText) {
+                    updateSlideData(pageNum, { transcript: mappedText });
+                }
+            }
+
+            setPipelineStatus(false, 100, "매핑 완료", "대본이 성공적으로 각 슬라이드에 연결되었습니다. 이제 상세 분석을 가동해보세요.");
+            logger.success(`대본 매핑 완료 (총 ${chunks.length}개 청크 처리)`);
+        } catch (error: any) {
+            setPipelineStatus(false, 0, "오류 발생", error.message);
+            logger.error(`대본 매핑 실패: ${error.message}`);
+        }
+    };
+
     return (
         <div className="w-1/3 border-r border-slate-200 p-5 flex flex-col bg-slate-50/50 overflow-hidden">
             <h3 className="font-bold text-sm text-slate-800 mb-4 flex justify-between items-center shrink-0">
@@ -134,6 +252,20 @@ ${slideObj.text}
                         onChange={(e) => setApiKey(e.target.value)}
                         className="w-full border border-slate-300 rounded-lg p-2.5 text-xs focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none shadow-sm"
                         placeholder="Google Gemini API Key"
+                    />
+                </div>
+
+                <div className="bg-white p-3 rounded-xl border border-slate-200 mt-2">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center">
+                        <i className="fa-solid fa-microphone-lines mr-1.5 text-green-600"></i>교수 강의록(대본) 자동 매핑
+                    </label>
+                    <p className="text-[10px] text-slate-500 mb-2 leading-tight">강의 스크립트(.txt)를 업로드하면 AI가 전체 맥락을 읽고 각 슬라이드에 정확히 분배합니다.</p>
+                    <input
+                         type="file"
+                         accept=".txt"
+                         onChange={handleTranscriptUpload}
+                         disabled={isPipelineRunning}
+                         className="block w-full text-xs text-slate-600 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-[10px] file:font-semibold file:bg-green-100 file:text-green-800 hover:file:bg-green-200 cursor-pointer border border-slate-200 rounded-lg disabled:opacity-50"
                     />
                 </div>
 

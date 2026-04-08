@@ -1,20 +1,100 @@
-'use client';
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
 import { logger } from '@/utils/logger';
+import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
+import { useState } from 'react';
+import { ExportBuffer } from './ExportBuffer';
 
 export default function ControlPanel() {
     const {
-        pdfDoc, totalPages, pagesText, apiKey, setApiKey,
+        pdfDoc, totalPages, pagesText, apiKey, setApiKey, slidesData, globalMetadata,
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
         setPipelineStatus, setGlobalOverview, updateSlideData
     } = useSlideStore();
+
+    const [isExporting, setIsExporting] = useState(false);
+    const [exportData, setExportData] = useState<{
+        pageNum: number;
+        slideImg: string | null;
+        analysisText: string;
+    } | null>(null);
+
+    const handleExportPDF = async () => {
+        if (totalPages === 0 || !pdfDoc) return;
+        
+        const confirmed = confirm(`전체 ${totalPages}장의 학습 리포트를 생성하시겠습니까? (약 ${Math.ceil(totalPages * 1.5)}초 소요)`);
+        if (!confirmed) return;
+
+        setIsExporting(true);
+        setPipelineStatus(true, 0, "PDF 리포트 생성 중", "고해상도 이미지 렌더링 및 캡처 중...");
+        
+        try {
+            const doc = createPDFInstance();
+            
+            for (let i = 0; i < totalPages; i++) {
+                const pageNum = i + 1;
+                setPipelineStatus(true, Math.floor((pageNum / totalPages) * 100), "리포트 생성 중", `${pageNum} / ${totalPages} 페이지 처리 중...`);
+
+                // 1. 슬라이드 이미지 렌더링 (Scale 2.0 고해상도)
+                const page = await pdfDoc.getPage(pageNum);
+                const viewport = page.getViewport({ scale: 2.0 });
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                await page.render({ canvasContext: ctx!, viewport }).promise;
+                const slideImg = canvas.toDataURL('image/jpeg', 0.95);
+
+                const slideAnalysis = slidesData[pageNum]?.summary || "해당 슬라이드에 대한 분석 데이터가 아직 없습니다.";
+
+                // 2. 버퍼 상태 업데이트 (ExportBuffer 렌더링 트리거)
+                setExportData({
+                    pageNum,
+                    slideImg,
+                    analysisText: slideAnalysis
+                });
+
+                // 3. React 렌더링 및 수식 로딩을 위해 잠시 대기 (속도 최적화: 800ms -> 250ms)
+                await new Promise(resolve => setTimeout(resolve, 250));
+
+                // 4. 버퍼 DOM 캡처 및 PDF 추가
+                await captureAndAddToPDF(doc, 'pdf-export-buffer', i === 0);
+            }
+
+            doc.save("학습_정리_리포트.pdf");
+            logger.success("프리미엄 학습 리포트가 성공적으로 생성되었습니다.");
+        } catch (err: any) {
+            logger.error(`PDF 생성 중 오류 발생: ${err.message}`);
+            console.error(err);
+        } finally {
+            setIsExporting(false);
+            setExportData(null);
+            setPipelineStatus(false, 100, "완료", "리포트 생성이 종료되었습니다.");
+        }
+    };
 
     const triggerSequentialUpdate = async () => {
         if (totalPages === 0) {
             alert("먼저 PDF를 업로드하세요.");
             return;
+        }
+
+        // 대본 존재 여부 체크
+        const sData = useSlideStore.getState().slidesData;
+        const hasAnyTranscript = Object.values(sData).some(d => d.transcript && d.transcript.trim().length > 0);
+
+        if (!hasAnyTranscript) {
+            const proceedWithoutTranscript = confirm(
+                "📌 매핑된 강의록 대본이 없습니다.\n\n" +
+                "대본이 없으면 슬라이드 텍스트만으로 분석을 진행합니다.\n" +
+                "(대본을 먼저 업로드하면 영상의 맥락과 교수님의 강조점이 분석에 반영되어 훨씬 정확해집니다.)\n\n" +
+                "이대로 분석을 시작할까요?"
+            );
+            if (!proceedWithoutTranscript) {
+                logger.info("강의록 업로드를 위해 분석이 취소되었습니다.");
+                return;
+            }
         }
 
         setPipelineStatus(true, 0, "진행중", "파이프라인 가동 중...");
@@ -321,19 +401,47 @@ ${slideFullData}`;
                 </div>
             </div>
 
-            <button
-                onClick={triggerSequentialUpdate}
-                id="btn-update"
-                className="mt-auto w-full shrink-0 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-3 px-4 rounded-xl text-sm transition-all shadow-md flex justify-center items-center disabled:opacity-50 disabled:grayscale"
-                disabled={isPipelineRunning}
-            >
-                {isPipelineRunning ? (
-                    <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '3px solid #f3f3f3', borderTop: '3px solid #3b82f6', borderRadius: '50%', width: '16px', height: '16px', animation: 'spin 1s linear infinite', display: 'inline-block', borderColor: 'transparent', borderTopColor: 'white' }}></div>
-                ) : (
-                    <i className="fa-solid fa-play mr-2"></i>
+            <div className="mt-auto space-y-2">
+                <button
+                    onClick={handleExportPDF}
+                    disabled={isPipelineRunning || isExporting || totalPages === 0}
+                    className="w-full shrink-0 bg-white border-2 border-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm flex justify-center items-center hover:bg-slate-50 disabled:opacity-50"
+                >
+                    {isExporting ? (
+                        <div className="loader mr-2 !border-slate-400 !border-t-transparent" style={{ border: '2px solid #ccc', borderTop: '2px solid #666', borderRadius: '50%', width: '12px', height: '12px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
+                    ) : (
+                        <i className="fa-solid fa-file-export mr-2 text-indigo-500"></i>
+                    )}
+                    {isExporting ? "리포트 생성 중..." : "PDF 통합 학습 리포트 내보내기"}
+                </button>
+
+                <button
+                    onClick={triggerSequentialUpdate}
+                    id="btn-update"
+                    className="w-full shrink-0 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-3.5 px-4 rounded-xl text-sm transition-all shadow-md flex justify-center items-center disabled:opacity-50 disabled:grayscale"
+                    disabled={isPipelineRunning}
+                >
+                    {isPipelineRunning ? (
+                        <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '3px solid #f3f3f3', borderTop: '3px solid #3b82f6', borderRadius: '50%', width: '16px', height: '16px', animation: 'spin 1s linear infinite', display: 'inline-block', borderColor: 'transparent', borderTopColor: 'white' }}></div>
+                    ) : (
+                        <i className="fa-solid fa-play mr-2"></i>
+                    )}
+                    {isPipelineRunning ? " 파이프라인 가동 중..." : " 순차적 상세 분석 파이프라인 가동"}
+                </button>
+            </div>
+
+            {/* PDF 캡처를 위한 숨겨진 렌더링 버퍼 */}
+            <div style={{ position: 'fixed', left: '-9999px', top: 0, zIndex: -1 }}>
+                {isExporting && exportData && (
+                    <ExportBuffer 
+                        projectName="학습 요약 리포트"
+                        pageNum={exportData.pageNum}
+                        slideImg={exportData.slideImg}
+                        analysisText={exportData.analysisText}
+                        globalOverview={globalMetadata.overview}
+                    />
                 )}
-                {isPipelineRunning ? " 파이프라인 가동 중..." : " 순차적 상세 분석 파이프라인 가동"}
-            </button>
+            </div>
         </div>
     );
 }

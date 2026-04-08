@@ -42,6 +42,7 @@ interface SlideStore {
   pagesText: SlideText[];
   globalMetadata: {
     overview: string;
+    chapterMap?: string;
   };
   slidesData: Record<number, SlideData>;
   logs: LogEntry[];
@@ -81,7 +82,7 @@ export const useSlideStore = create<SlideStore>((set) => ({
   totalPages: 0,
   currentSlideIndex: 1,
   pagesText: [],
-  globalMetadata: { overview: "데이터 없음" },
+  globalMetadata: { overview: "데이터 없음", chapterMap: "" },
   slidesData: {},
   logs: [],
   isPipelineRunning: false,
@@ -113,7 +114,7 @@ export const useSlideStore = create<SlideStore>((set) => ({
   addPageText: (item) => set((state) => ({ pagesText: [...state.pagesText, item] })),
   clearPagesText: () => set({ pagesText: [] }),
   setGlobalOverview: (overview) => {
-    set({ globalMetadata: { overview } });
+    set((state) => ({ globalMetadata: { ...state.globalMetadata, overview } }));
     const { activeProjectId } = useSlideStore.getState();
     if (activeProjectId) {
        saveGlobalOverview(activeProjectId, overview).catch(e => console.error("Global overview save error:", e));

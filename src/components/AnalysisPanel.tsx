@@ -8,6 +8,7 @@ import rehypeKatex from 'rehype-katex';
 export default function AnalysisPanel() {
     const { currentSlideIndex, globalMetadata, slidesData } = useSlideStore();
     const [activeTab, setActiveTab] = useState<'summary'|'transcript'|'ai'|'quiz'>('summary');
+    const [overviewExpanded, setOverviewExpanded] = useState(false);
     
     const currentData = slidesData[currentSlideIndex] || {
         status: 'pending',
@@ -22,6 +23,11 @@ export default function AnalysisPanel() {
     const relationBlock = currentData.relation ? `> **맥락 및 관계:** ${currentData.relation}\n\n` : '';
     const cleanedSummary = currentData.summary?.replace(/\\n/g, '\n') || '';
     const finalMarkdown = relationBlock + cleanedSummary;
+
+    // 접힌 상태에서 보여줄 프리뷰: 첫 2문장
+    const overviewText = globalMetadata.overview || '';
+    const overviewPreview = overviewText.split(/(?<=[.!?다])\s/).slice(0, 2).join(' ');
+    const needsCollapse = overviewText.length > overviewPreview.length + 20;
 
     return (
         <div className="w-1/2 flex flex-col h-full relative bg-white shadow-[-4px_0_15px_rgba(0,0,0,0.03)] z-20">
@@ -47,10 +53,24 @@ export default function AnalysisPanel() {
                     <div className="h-full flex flex-col">
                         {globalMetadata.overview !== "데이터 없음" && (
                             <div className="mb-5 p-4 bg-indigo-50 border border-indigo-100 rounded-xl shrink-0 shadow-sm">
-                                <h4 className="text-xs font-bold text-indigo-800 mb-2 flex items-center">
-                                    <i className="fa-solid fa-diagram-project mr-2"></i>전체 프레젠테이션 흐름 분석
+                                <h4 
+                                    className="text-xs font-bold text-indigo-800 mb-2 flex items-center cursor-pointer select-none"
+                                    onClick={() => setOverviewExpanded(!overviewExpanded)}
+                                >
+                                    <i className={`fa-solid fa-chevron-${overviewExpanded ? 'down' : 'right'} mr-2 text-[10px] transition-transform`}></i>
+                                    전체 프레젠테이션 흐름 분석
                                 </h4>
-                                <p className="text-[15px] text-indigo-900 leading-relaxed font-medium">{globalMetadata.overview}</p>
+                                <p className="text-[15px] text-indigo-900 leading-relaxed font-medium whitespace-pre-wrap">
+                                    {overviewExpanded || !needsCollapse ? overviewText : overviewPreview + '...'}
+                                </p>
+                                {needsCollapse && (
+                                    <button 
+                                        onClick={() => setOverviewExpanded(!overviewExpanded)}
+                                        className="text-xs text-indigo-600 font-bold mt-2 hover:text-indigo-800 transition-colors"
+                                    >
+                                        {overviewExpanded ? '접기 ▲' : '더보기 ▼'}
+                                    </button>
+                                )}
                             </div>
                         )}
 

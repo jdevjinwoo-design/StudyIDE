@@ -20,10 +20,23 @@ export default function ControlPanel() {
         setPipelineStatus(true, 0, "진행중", "파이프라인 가동 중...");
 
         try {
-            setPipelineStatus(true, 5, "진행중", "전체 문서 맥락 추출 중...");
-            const allText = pagesText.map(p => `[Slide ${p.page}]\n${p.text}`).join('\n\n');
+            const existingOverview = useSlideStore.getState().globalMetadata.overview;
+            const existingChapterMap = useSlideStore.getState().globalMetadata.chapterMap;
+            let globalContext: string;
+            let chapterMapStr: string;
 
-            const phase1Prompt = `당신은 방대한 교육 자료의 논리적 뼈대를 추출하는 '커리큘럼 설계 분석기'입니다. 
+            if (existingOverview && existingOverview !== "데이터 없음" && existingChapterMap) {
+                // Phase 1 스킵 — 기존 캐시 사용
+                globalContext = existingOverview;
+                chapterMapStr = existingChapterMap;
+                logger.info("Phase 1 스킵: 기존 문서 맥락 및 목차 지도 재사용");
+                setPipelineStatus(true, 10, "진행중", "기존 맥락 데이터 재사용 중...");
+            } else {
+                // Phase 1 실행 — 전체 문맥 + Chapter Map 생성
+                setPipelineStatus(true, 5, "진행중", "전체 문서 맥락 추출 중...");
+                const allText = pagesText.map(p => `[Slide ${p.page}]\n${p.text}`).join('\n\n');
+
+                const phase1Prompt = `당신은 방대한 교육 자료의 논리적 뼈대를 추출하는 '커리큘럼 설계 분석기'입니다. 
 [분석 미션]
 1. Core Objective: 가장 높은 층위의 교육 목적
 2. Logical Flow: 서론-본론-결론의 논리 전개 방식
@@ -39,15 +52,27 @@ export default function ControlPanel() {
 }
 \n[문서 전체 텍스트]\n${allText}`;
 
-            let phase1Res = await apiManager.enqueue(phase1Prompt);
-            const cleanJsonStr = extractSafeJSON(phase1Res);
-            const parsedPhase1 = JSON.parse(cleanJsonStr);
-            const globalContext = parsedPhase1.globalContext;
-            const chapterMapStr = JSON.stringify(parsedPhase1.chapters, null, 2);
-            
-            const combinedOverview = `[전체 요약]\n${globalContext}\n\n[목차 흐름도]\n${chapterMapStr}`;
-            setGlobalOverview(combinedOverview);
-            logger.success("Phase 1 (Global Context & Chapter Map) 도출 완료");
+                let phase1Res = await apiManager.enqueue(phase1Prompt);
+                const cleanJsonStr = extractSafeJSON(phase1Res);
+                const parsedPhase1 = JSON.parse(cleanJsonStr);
+                globalContext = parsedPhase1.globalContext;
+                const chapters = parsedPhase1.chapters || [];
+                chapterMapStr = JSON.stringify(chapters, null, 2);
+                
+                // 사람이 읽기 좋은 형태로 변환하여 UI에 표시
+                const chapterSummary = chapters.map((ch: any, i: number) => 
+                    `${i + 1}. ${ch.chapter_name} (${ch.slides}) — ${ch.core_concept}`
+                ).join('\n');
+                const displayOverview = `${globalContext}\n\n📑 목차 흐름:\n${chapterSummary}`;
+                setGlobalOverview(displayOverview);
+                
+                // chapterMap 캐시 저장
+                useSlideStore.setState((state) => ({
+                    globalMetadata: { ...state.globalMetadata, chapterMap: chapterMapStr }
+                }));
+                
+                logger.success("Phase 1 (Global Context & Chapter Map) 도출 완료");
+            }
 
             logger.info(`Phase 2 시작 모드: ${isTier1() ? "비동기 병렬 (Burst)" : "순차 대기열 (Sequential)"}`);
 
@@ -144,7 +169,20 @@ ${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n
         const reader = new FileReader();
         reader.onload = async (ev) => {
             const text = ev.target?.result as string;
-            await runTranscriptMapping(text);
+            const charCount = text.length;
+            const preview = text.substring(0, 100).replace(/\n/g, ' ');
+            
+            const confirmed = confirm(
+                `📄 대본 파일: ${file.name}\n` +
+                `📏 길이: ${charCount.toLocaleString()}자\n` +
+                `🔍 미리보기: "${preview}..."\n\n` +
+                `이 대본을 ${totalPages}개 슬라이드에 AI 자동 매핑하시겠습니까?\n` +
+                `(Gemini API 호출 1회, 예상 비용 100~200원)`
+            );
+            
+            if (confirmed) {
+                await runTranscriptMapping(text);
+            }
         };
         reader.readAsText(file);
     };

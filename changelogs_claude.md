@@ -93,6 +93,42 @@
 
 ---
 
+### 8. Overview UI 표시 수정 — JSON 범벅 제거
+- **파일:** `src/components/ControlPanel.tsx` (L42~55), `src/components/AnalysisPanel.tsx` (L53)
+- **문제:** Phase 1의 `chapters` 배열이 raw JSON으로 overview에 합쳐져 UI에 그대로 뿌려짐
+- **수정:**
+  - `ControlPanel`: chapters 배열을 `1. 챕터명 (범위) — 핵심개념` 형태의 사람 친화적 문자열로 변환
+  - `AnalysisPanel`: overview `<p>` 태그에 `whitespace-pre-wrap` 추가하여 줄바꿈 반영
+- **Phase 2 프롬프트용으로는** 기존 `chapterMapStr` (JSON) 그대로 유지 (AI에게는 구조화된 데이터가 유리)
+
+---
+
+### 9. Phase 1 캐싱 — 파일 변경 시에만 재실행
+- **파일:** `src/components/ControlPanel.tsx` (L22~66), `src/store/useSlideStore.ts`
+- **변경:**
+  - `globalMetadata`에 `chapterMap?: string` 필드 추가 (캐시 저장소)
+  - `triggerSequentialUpdate` 진입 시 `overview`와 `chapterMap`이 이미 존재하면 Phase 1 전체 스킵
+  - `setGlobalOverview`에서 `chapterMap`을 덮어쓰지 않도록 spread 연산자 적용
+- **효과:** 매 분석마다 전체 텍스트를 다시 보내는 Phase 1 API 호출 비용 0원으로 절감
+
+---
+
+### 10. 대본 업로드 UX 개선 — confirm 다이얼로그 추가
+- **파일:** `src/components/ControlPanel.tsx` (L161~188)
+- **변경:** `.txt` 파일 선택 시 즉시 실행하지 않고, 파일명/글자수/미리보기를 보여주는 `confirm()` 창 표시
+- **이유:** 사용자가 "업로드 후 언제 뭘 하는 건지" 모르는 UX 문제 해결
+
+---
+
+### 11. Overview 접기/펼치기 토글 UI
+- **파일:** `src/components/AnalysisPanel.tsx` (L11, L25~29, L48~68)
+- **변경:**
+  - `overviewExpanded` 상태 추가 (기본값: `false` = 접힘)
+  - 접힌 상태에서는 첫 2문장만 프리뷰 + `더보기 ▼` 버튼 표시
+  - 제목 클릭으로도 토글 가능, 화살표(▶/▼) 아이콘 표시
+
+---
+
 ## ⏭️ 다음 작업 (Pending)
 - [ ] GitHub에 이 세션 커밋 Push
 - [ ] 실제 대본 파일로 매핑 테스트 (클로바노트 출력물 등)

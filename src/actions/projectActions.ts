@@ -1,9 +1,4 @@
-'use server';
-
-import fs from 'fs/promises';
-import path from 'path';
-
-const DB_PATH = path.join(process.cwd(), '_projects_db');
+import { supabase } from '@/lib/auth';
 
 interface ProjectMeta {
   id: string;
@@ -12,197 +7,180 @@ interface ProjectMeta {
   updatedAt: string;
 }
 
-async function initDB() {
-  try {
-    await fs.access(DB_PATH);
-  } catch {
-    await fs.mkdir(DB_PATH, { recursive: true });
-  }
-}
-
 export async function getProjects(): Promise<ProjectMeta[]> {
-  await initDB();
-  const dirs = await fs.readdir(DB_PATH, { withFileTypes: true });
-  const projects: ProjectMeta[] = [];
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) return [];
 
-  for (const dir of dirs) {
-    if (dir.isDirectory()) {
-      const metaPath = path.join(DB_PATH, dir.name, 'metadata.json');
-      try {
-        const metaStr = await fs.readFile(metaPath, 'utf8');
-        projects.push(JSON.parse(metaStr));
-      } catch (e) {
-        // Ignore dirs without metadata
-      }
-    }
-  }
-  return projects.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  const { data, error } = await supabase
+    .from('projects')
+    .select('id, title, created_at, settings')
+    .order('created_at', { ascending: false });
+
+  if (error || !data) return [];
+
+  return data.map(p => ({
+    id: p.id,
+    name: p.title,
+    createdAt: p.created_at,
+    updatedAt: (p.settings as any)?.updated_at || p.created_at
+  }));
 }
 
 export async function createProject(name: string): Promise<string> {
-  await initDB();
-  const id = `proj_${Date.now()}`;
-  const projPath = path.join(DB_PATH, id);
-  
-  await fs.mkdir(projPath);
-  await fs.mkdir(path.join(projPath, 'slides'));
-  await fs.mkdir(path.join(projPath, 'threads'));
-  await fs.mkdir(path.join(projPath, 'quizzes'));
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) throw new Error('Not authenticated');
 
-  const meta: ProjectMeta = {
-    id,
-    name,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
+  const { data, error } = await supabase
+    .from('projects')
+    .insert({ title: name, user_id: userData.user.id })
+    .select('id')
+    .single();
 
-  await fs.writeFile(path.join(projPath, 'metadata.json'), JSON.stringify(meta, null, 2));
-  await fs.writeFile(path.join(projPath, 'global.json'), JSON.stringify({ overview: "데이터 없음" }, null, 2));
-
-  return id;
+  if (error || !data) throw new Error('Failed to create project');
+  return data.id;
 }
 
 export async function saveThread(id: string, page: number, threads: any[]) {
-  const threadsPath = path.join(DB_PATH, id, 'threads');
-  try { await fs.access(threadsPath); } catch { await fs.mkdir(threadsPath, { recursive: true }); }
-  await fs.writeFile(path.join(threadsPath, `slide_${page}.json`), JSON.stringify(threads, null, 2));
+  const { error } = await supabase
+    .from('slides')
+    .upsert({ project_id: id, slide_number: page, ai_threads: threads }, { onConflict: 'project_id, slide_number' });
+  if (error) console.error(error);
 }
 
 export async function getProjectData(id: string) {
-  const projPath = path.join(DB_PATH, id);
-  try {
-    const metaStr = await fs.readFile(path.join(projPath, 'metadata.json'), 'utf8');
-    const globalStr = await fs.readFile(path.join(projPath, 'global.json'), 'utf8').catch(() => JSON.stringify({ overview: "데이터 없음" }));
-    const pagesTextStr = await fs.readFile(path.join(projPath, 'pages_text.json'), 'utf8').catch(() => "[]");
-    
-    // Read slides
-    const slidesData: Record<number, any> = {};
-    const slidesPath = path.join(projPath, 'slides');
-    try {
-      const slideFiles = (await fs.readdir(slidesPath)).filter(f => f.endsWith('.json'));
-      const slideContents = await Promise.all(
-        slideFiles.map(async (file) => {
-          const content = await fs.readFile(path.join(slidesPath, file), 'utf8');
-          const pageMatch = file.match(/slide_(\d+)\.json/);
-          return {
-            pageNum: pageMatch ? parseInt(pageMatch[1], 10) : null,
-            data: JSON.parse(content)
-          };
-        })
-      );
-      
-      for (const item of slideContents) {
-        if (item.pageNum !== null) {
-          slidesData[item.pageNum] = item.data;
-        }
-      }
-    } catch(e) {}
-    
-    // Read threads (New dedicated storage)
-    const threadsPath = path.join(projPath, 'threads');
-    try {
-      const threadFiles = (await fs.readdir(threadsPath)).filter(f => f.endsWith('.json'));
-      const threadContents = await Promise.all(
-        threadFiles.map(async (file) => {
-          const content = await fs.readFile(path.join(threadsPath, file), 'utf8');
-          const pageMatch = file.match(/slide_(\d+)\.json/);
-          return {
-            pageNum: pageMatch ? parseInt(pageMatch[1], 10) : null,
-            threads: JSON.parse(content)
-          };
-        })
-      );
+  const { data: projData, error: projErr } = await supabase
+    .from('projects')
+    .select('*')
+    .eq('id', id)
+    .single();
 
-      for (const item of threadContents) {
-        if (item.pageNum !== null) {
-          if (slidesData[item.pageNum]) {
-            slidesData[item.pageNum].aiThreads = item.threads;
-          } else {
-            slidesData[item.pageNum] = { 
-              aiThreads: item.threads, 
-              status: 'pending', 
-              summary: '', 
-              relation: '' 
-            };
-          }
-        }
-      }
-    } catch(e) {}
-    
-    // Check if PDF exists
-    const hasPdf = await fs.access(path.join(projPath, 'document.pdf')).then(() => true).catch(() => false);
-    
-    // Check if Transcript exists
-    const hasTranscript = await fs.access(path.join(projPath, 'transcript.txt')).then(() => true).catch(() => false);
+  if (projErr || !projData) return { success: false, error: 'Project not found' };
 
-    return {
-      success: true,
-      data: {
-        meta: JSON.parse(metaStr),
-        global: JSON.parse(globalStr),
-        pagesText: JSON.parse(pagesTextStr),
-        slides: slidesData,
-        hasPdf,
-        hasTranscript
-      }
-    };
-  } catch (err) {
-    return { success: false, error: 'Project not found' };
+  const { data: slidesData, error: slidesErr } = await supabase
+    .from('slides')
+    .select('*')
+    .eq('project_id', id);
+
+  const slidesObj: Record<number, any> = {};
+  if (slidesData) {
+    slidesData.forEach(s => {
+      const summary = s.summary || '';
+      const isAnalyzed = summary && summary !== '상세 분석이 필요합니다.';
+      slidesObj[s.slide_number] = {
+        aiThreads: s.ai_threads || [],
+        summary: summary,
+        quiz: s.quiz || [],
+        status: isAnalyzed ? 'analyzed' : 'pending',
+        relation: ''
+      };
+    });
   }
+
+  const { data: userData } = await supabase.auth.getUser();
+  let hasPdf = false;
+  let hasTranscript = false;
+  
+  if (userData?.user) {
+    const { data: files } = await supabase.storage.from('project-files').list(`${userData.user.id}/${id}`);
+    if (files) {
+      hasPdf = files.some(f => f.name === 'document.pdf');
+      hasTranscript = files.some(f => f.name === 'transcript.txt');
+    }
+  }
+
+  const settings = projData.settings as any || {};
+
+  return {
+    success: true,
+    data: {
+      meta: {
+        id: projData.id,
+        name: projData.title,
+        createdAt: projData.created_at,
+        updatedAt: settings.updated_at || projData.created_at
+      },
+      global: { overview: settings.global_overview || "데이터 없음" },
+      pagesText: settings.pages_text || [],
+      slides: slidesObj,
+      hasPdf,
+      hasTranscript
+    }
+  };
 }
 
 async function touchUpdate(id: string) {
-  try {
-    const metaPath = path.join(DB_PATH, id, 'metadata.json');
-    const metaStr = await fs.readFile(metaPath, 'utf8');
-    const meta = JSON.parse(metaStr);
-    meta.updatedAt = new Date().toISOString();
-    await fs.writeFile(metaPath, JSON.stringify(meta, null, 2));
-  } catch(e) {}
+  const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
+  if (data) {
+    const settings = data.settings as any || {};
+    settings.updated_at = new Date().toISOString();
+    await supabase.from('projects').update({ settings }).eq('id', id);
+  }
 }
 
 export async function saveGlobalOverview(id: string, overview: string) {
-  const projPath = path.join(DB_PATH, id);
-  await fs.writeFile(path.join(projPath, 'global.json'), JSON.stringify({ overview }, null, 2));
-  await touchUpdate(id);
+  const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
+  if (data) {
+    const settings = data.settings as any || {};
+    settings.global_overview = overview;
+    settings.updated_at = new Date().toISOString();
+    await supabase.from('projects').update({ settings }).eq('id', id);
+  }
 }
 
 export async function saveSlideData(id: string, page: number, data: any) {
-  const slidesPath = path.join(DB_PATH, id, 'slides');
-  await fs.writeFile(path.join(slidesPath, `slide_${page}.json`), JSON.stringify(data, null, 2));
-  await touchUpdate(id);
+  const { error } = await supabase.from('slides').upsert({
+    project_id: id,
+    slide_number: page,
+    summary: data.summary || '',
+    ai_threads: data.aiThreads || [],
+    quiz: data.quiz || []
+  }, { onConflict: 'project_id, slide_number' });
+  
+  if (!error) {
+    await touchUpdate(id);
+  } else {
+    console.error("Slide data save error:", error);
+  }
 }
 
-// Upload PDF via FormData
 export async function uploadProjectPDF(id: string, formData: FormData) {
   const file = formData.get('file') as File;
   if (!file) return { success: false, error: "No file found" };
 
-  const bytes = await file.arrayBuffer();
-  const buffer = Buffer.from(bytes);
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) return { success: false, error: "Not authenticated" };
 
-  const projPath = path.join(DB_PATH, id);
-  await fs.writeFile(path.join(projPath, 'document.pdf'), buffer);
+  const path = `${userData.user.id}/${id}/document.pdf`;
+  const { error } = await supabase.storage.from('project-files').upload(path, file, { upsert: true });
+
+  if (error) return { success: false, error: error.message };
+
   await touchUpdate(id);
-
   return { success: true };
 }
 
-// Upload Transcript via FormData
 export async function uploadProjectTranscript(id: string, formData: FormData) {
   const file = formData.get('file') as File;
   if (!file) return { success: false, error: "No file found" };
 
-  const text = await file.text();
-  const projPath = path.join(DB_PATH, id);
-  await fs.writeFile(path.join(projPath, 'transcript.txt'), text, 'utf8');
-  await touchUpdate(id);
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) return { success: false, error: "Not authenticated" };
 
+  const path = `${userData.user.id}/${id}/transcript.txt`;
+  const { error } = await supabase.storage.from('project-files').upload(path, file, { upsert: true });
+
+  if (error) return { success: false, error: error.message };
+
+  await touchUpdate(id);
   return { success: true };
 }
 
 export async function saveProjectPagesText(id: string, pagesText: any[]) {
-  const projPath = path.join(DB_PATH, id);
-  await fs.writeFile(path.join(projPath, 'pages_text.json'), JSON.stringify(pagesText, null, 2));
-  await touchUpdate(id);
+  const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
+  if (data) {
+    const settings = data.settings as any || {};
+    settings.pages_text = pagesText;
+    settings.updated_at = new Date().toISOString();
+    await supabase.from('projects').update({ settings }).eq('id', id);
+  }
 }

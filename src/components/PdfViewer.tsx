@@ -6,6 +6,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
 import { useSlideStore } from '@/store/useSlideStore';
 import { logger } from '@/utils/logger';
 import { uploadProjectPDF } from '@/actions/projectActions';
+import { supabase } from '@/lib/auth';
 
 export default function PdfViewer() {
   const { setPdfDoc, setTotalPages, setCurrentSlideIndex, addPageText, clearPagesText, initSlideData, currentSlideIndex, totalPages, activeProjectId, hasSourcePdf, setHasSourcePdf } = useSlideStore();
@@ -20,12 +21,15 @@ export default function PdfViewer() {
       setIsRendering(true);
       logger.info("서버 저장소에서 PDF 자동 로드를 시도합니다...");
       
-      // 새로 마련된 API 경로로 호출 (/api/project/[id]/pdf)
-      fetch(`/api/project/${activeProjectId}/pdf`)
-        .then(res => {
-          if (!res.ok) throw new Error("PDF 파일을 서버에서 찾을 수 없습니다.");
-          return res.arrayBuffer();
-        })
+      supabase.auth.getUser().then(({ data: userData }) => {
+        if (!userData?.user) throw new Error("로그인이 필요합니다.");
+        const path = `${userData.user.id}/${activeProjectId}/document.pdf`;
+        return supabase.storage.from('project-files').download(path);
+      })
+      .then(({ data, error }) => {
+        if (error || !data) throw new Error("PDF 파일을 클라우드에서 찾을 수 없습니다.");
+        return data.arrayBuffer();
+      })
         .then(buffer => {
           const typedarray = new Uint8Array(buffer);
           return pdfjsLib.getDocument({ data: typedarray }).promise;
@@ -183,13 +187,38 @@ export default function PdfViewer() {
             {totalPages === 0 && !isRendering && (
               <div 
                   id="pdf-placeholder"
-                  className="text-center text-slate-400 mt-20 flex flex-col items-center cursor-pointer hover:text-blue-500 transition-colors group"
+                  className="text-center text-slate-400 mt-20 flex flex-col items-center cursor-pointer hover:text-blue-500 transition-all group border-2 border-dashed border-transparent hover:border-blue-300 rounded-3xl p-10 w-full max-w-md"
                   onClick={() => fileInputRef.current?.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.classList.add('border-blue-500', 'bg-blue-50');
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.classList.remove('border-blue-500', 'bg-blue-50');
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.classList.remove('border-blue-500', 'bg-blue-50');
+                    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                      const file = e.dataTransfer.files[0];
+                      if (file.type === 'application/pdf') {
+                        // Create a fake event object to pass to handleFileUpload
+                        const fakeEvent = { target: { files: [file] } } as unknown as React.ChangeEvent<HTMLInputElement>;
+                        handleFileUpload(fakeEvent);
+                      } else {
+                        alert('PDF 파일만 업로드 가능합니다.');
+                      }
+                    }
+                  }}
               >
                   <div className="w-20 h-20 bg-slate-200 rounded-full flex items-center justify-center mb-4 group-hover:bg-blue-100 transition-colors">
                       <i className="fa-solid fa-arrow-up-from-bracket text-3xl text-slate-400 group-hover:text-blue-500 transition-colors"></i>
                   </div>
-                  <p className="font-bold text-slate-600 text-lg mb-1 group-hover:text-blue-600 transition-colors">여기를 눌러 PDF를 업로드하세요</p>
+                  <p className="font-bold text-slate-600 text-lg mb-1 group-hover:text-blue-600 transition-colors">여기를 클릭하거나 파일을 드래그하세요</p>
                   <p className="text-sm">여러 장의 슬라이드가 세로로 나열됩니다.</p>
               </div>
             )}

@@ -165,9 +165,6 @@ export const useSlideStore = create<SlideStore>((set) => ({
       const activeProjectId = state.activeProjectId;
       if (activeProjectId) {
          saveSlideData(activeProjectId, page, newData).catch(e => console.error("Slide data save error:", e));
-         if (data.aiThreads) {
-            saveThread(activeProjectId, page, data.aiThreads).catch(e => console.error("Thread data save error:", e));
-         }
       }
       return {
         slidesData: {

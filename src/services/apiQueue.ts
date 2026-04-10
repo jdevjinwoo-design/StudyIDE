@@ -57,7 +57,10 @@ class ApiQueueManager {
                 signal: controller.signal
             });
 
-            if (!response.ok) throw new Error("Streaming API Error");
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({ error: "알 수 없는 서버 오류" }));
+                throw new Error(errData.error || "Streaming API Error");
+            }
 
             const reader = response.body?.getReader();
             if (!reader) throw new Error("ReadableStream not supported");
@@ -69,22 +72,9 @@ class ApiQueueManager {
                 const { done, value } = await reader.read();
                 if (done) break;
 
-                const chunk = decoder.decode(value);
-                const lines = chunk.split('\n');
-                for (const line of lines) {
-                    if (!line.trim() || line.startsWith('[') || line.startsWith(']')) continue;
-                    const cleanLine = line.replace(/^,/, '').trim();
-                    if (!cleanLine) continue;
-                    
-                    try {
-                        const json = JSON.parse(cleanLine);
-                        const textPart = json.candidates?.[0]?.content?.parts?.[0]?.text;
-                        if (textPart) {
-                            fullText += textPart;
-                            onChunk(fullText);
-                        }
-                    } catch (e) {}
-                }
+                const chunk = decoder.decode(value, { stream: true });
+                fullText += chunk;
+                onChunk(fullText);
             }
             return fullText;
         } finally {
@@ -138,7 +128,7 @@ class ApiQueueManager {
                     }
                 } else if (err.message.includes('[Retryable]') && attempts < maxRetries) {
                     const delay = Math.pow(2, attempts) * 1500 + Math.random() * 500;
-                    console.warn(`[API 서버 혼잡] ${err.message}. ${Math.round(delay)}ms 후 자동 재시도 중... (${attempts}/${maxRetries}/Active:${this.runningCount})`);
+                    console.warn(`[API 서버 혼잡] ${err.message}. ${Math.round(delay)}ms 후 자동 재시도 중... (${attempts}/${maxRetries})`);
                     await new Promise(r => setTimeout(r, delay));
                 } else {
                     const finalMessage = err.message.replace('[Retryable] ', '');

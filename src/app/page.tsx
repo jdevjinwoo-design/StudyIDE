@@ -3,17 +3,43 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { getProjects, createProject } from '@/actions/projectActions';
+import { supabase, signOut } from '@/lib/auth';
+import AuthModal from '@/components/AuthModal';
 
 export default function LandingPage() {
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState<any>(null);
   const router = useRouter();
 
-  useEffect(() => {
+  const loadDashboard = async () => {
+    setLoading(true);
     getProjects().then(data => {
       setProjects(data);
       setLoading(false);
     });
+  }
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      if (session) {
+        loadDashboard();
+      } else {
+        setLoading(false);
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      if (session) {
+        loadDashboard();
+      }
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
   const handleCreateNew = async () => {
@@ -24,16 +50,27 @@ export default function LandingPage() {
     try {
       const id = await createProject(name);
       router.push(`/project/${id}`);
-    } catch {
-      alert("프로젝트 생성에 실패했습니다.");
+    } catch (err: any) {
+      console.error("Project Creation Error:", err);
+      alert(`프로젝트 생성에 실패했습니다: ${err.message}`);
       setLoading(false);
     }
+  };
+  
+  const handleLogout = async () => {
+    await signOut();
+    setSession(null);
+    setProjects([]);
   };
 
   if (loading) {
      return <div className="min-h-screen bg-slate-50 flex justify-center items-center">
        <div className="w-8 h-8 rounded-full border-4 border-slate-200 border-t-blue-600 animate-spin"></div>
      </div>;
+  }
+  
+  if (!session) {
+      return <AuthModal onSuccess={() => {}} />;
   }
 
   return (
@@ -44,12 +81,20 @@ export default function LandingPage() {
             <h1 className="text-3xl font-bold tracking-tight">프로젝트 대시보드</h1>
             <p className="text-slate-500 mt-2">분석을 진행할 문서 세션을 선택하거나 새로 만드세요.</p>
           </div>
-          <button 
-            onClick={handleCreateNew}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-medium shadow-sm transition-colors flex items-center"
-          >
-            <i className="fa-solid fa-plus mr-2"></i> 새 프로젝트 생성
-          </button>
+          <div className="flex items-center gap-4">
+              <button 
+                onClick={handleLogout}
+                className="text-slate-500 hover:text-slate-800 px-4 py-2 font-medium transition-colors"
+              >
+                로그아웃
+              </button>
+              <button 
+                onClick={handleCreateNew}
+                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-medium shadow-sm transition-colors flex items-center"
+              >
+                <i className="fa-solid fa-plus mr-2"></i> 새 프로젝트 생성
+              </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -63,7 +108,9 @@ export default function LandingPage() {
                  <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
                    <i className="fa-regular fa-folder-open text-xl"></i>
                  </div>
-                 <span className="text-[10px] text-slate-400 font-mono tracking-wider">{proj.id.split('_')[1]}</span>
+                 <span className="text-[10px] text-slate-400 font-mono tracking-wider">
+                   {proj.id.includes('-') ? proj.id.split('-')[0] : proj.id.substring(0, 8)}
+                 </span>
               </div>
               <h3 className="text-lg font-bold text-slate-800 mb-1 group-hover:text-blue-600 transition-colors">{proj.name}</h3>
               <p className="text-xs text-slate-500 mb-4 flex items-center">

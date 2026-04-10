@@ -41,6 +41,8 @@ export default function AnalysisPanel() {
         summary: "좌측에서 PDF를 로드할 때까지 대기 중입니다.",
         relation: "",
         transcript: "",
+        isAsking: false,
+        askStatus: "",
         aiThreads: [],
         quiz: { questions: [], incorrect: [], report: "" }
     };
@@ -512,7 +514,7 @@ ${question}
                                     }
                                 }}
                                 placeholder="이 슬라이드에 대해 궁금한 내용을 입력하세요..."
-                                disabled={isAsking}
+                                disabled={currentData.isAsking}
                                 className="w-full border border-slate-300 rounded-xl p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 min-h-[100px] resize-none shadow-inner bg-slate-50 disabled:bg-slate-100 disabled:opacity-50"
                             />
                             <button 

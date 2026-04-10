@@ -7,6 +7,8 @@ export async function POST(req: Request) {
         
         // Use provided custom key from control panel, otherwise fallback to local ENV.
         const apiKey = customKey || process.env.GEMINI_API_KEY;
+        console.log("[AI Generate] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
+
         if (!apiKey) {
             return NextResponse.json({ error: "API Key is missing. Apply via ENV or Settings." }, { status: 400 });
         }
@@ -23,6 +25,7 @@ export async function POST(req: Request) {
         const data = await response.json();
 
         if (!response.ok) {
+            console.error("[AI Generate] Google API Error:", response.status, data);
             return NextResponse.json({ error: data.error?.message || "Google API Error" }, { status: response.status });
         }
 

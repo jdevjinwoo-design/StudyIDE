@@ -1,18 +1,44 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSlideStore } from '@/store/useSlideStore';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import { apiManager } from '@/services/apiQueue';
 
 export default function AnalysisPanel() {
-    const { currentSlideIndex, globalMetadata, slidesData } = useSlideStore();
+    const { currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData } = useSlideStore();
     const [activeTab, setActiveTab] = useState<'summary'|'transcript'|'ai'|'quiz'>('summary');
+    // AI Thread & UI States
     const [overviewExpanded, setOverviewExpanded] = useState(false);
+    const [newQuestion, setNewQuestion] = useState('');
+    const [fontSize, setFontSize] = useState(16);
     
+    // Auto-scroll ref
+    const threadListRef = useRef<HTMLDivElement>(null);
+
+    // Quiz States
+    const [quizPromptInput, setQuizPromptInput] = useState('');
+    const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
+    const [quizGenStatus, setQuizGenStatus] = useState('');
+    const [generatedQuiz, setGeneratedQuiz] = useState('');
+    const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
+    const [userAnswers, setUserAnswers] = useState<Record<number, string | number>>({});
+    const [quizSubmitted, setQuizSubmitted] = useState(false);
+    const [quizMode, setQuizMode] = useState<'solve'|'report'>('solve');
+    const [weaknessReport, setWeaknessReport] = useState('');
+    const [isAnalyzingWeakness, setIsAnalyzingWeakness] = useState(false);
+
+    // Auto-scroll effect
+    useEffect(() => {
+        if (threadListRef.current && activeTab === 'ai') {
+            threadListRef.current.scrollTop = threadListRef.current.scrollHeight;
+        }
+    }, [slidesData[currentSlideIndex]?.aiThreads, activeTab]);
+
     const currentData = slidesData[currentSlideIndex] || {
         status: 'pending',
-        summary: "좌측에서 PDF를 로드한 뒤 하단의 **순차적 상세 분석**을 실행하세요.",
+        summary: "좌측에서 PDF를 로드할 때까지 대기 중입니다.",
         relation: "",
         transcript: "",
         aiThreads: [],
@@ -20,9 +46,266 @@ export default function AnalysisPanel() {
     };
 
     const isAnalyzed = currentData.status === 'analyzed';
-    const relationBlock = currentData.relation ? `> **맥락 및 관계:** ${currentData.relation}\n\n` : '';
-    const cleanedSummary = currentData.summary?.replace(/\\n/g, '\n') || '';
-    const finalMarkdown = relationBlock + cleanedSummary;
+
+    // 저장된 퀴즈 데이터 복원
+    const savedQuiz = currentData.quiz;
+
+    const handleGenerateQuiz = async () => {
+        if (!isAnalyzed || isGeneratingQuiz) return;
+
+        setIsGeneratingQuiz(true);
+        setQuizGenStatus('슬라이드 분석 내용 기반으로 문제 설계 중...');
+        setQuizSubmitted(false);
+        setUserAnswers({});
+        setWeaknessReport('');
+
+        try {
+            const userReq = quizPromptInput.trim() || '난이도 중, 5문제';
+
+            const quizPrompt = `당신은 대학 강의 퀴즈 출제 전문가입니다.
+아래 슬라이드 분석 내용과 강의록을 바탕으로, 학생이 핵심 개념을 잘 이해했는지 평가할 수 있는 **객관식 퀴즈**를 출제하십시오.
+
+[슬라이드 ${currentSlideIndex} 분석 요약]
+${currentData.summary}
+
+${currentData.transcript ? `[교수 강의록]\n${currentData.transcript}` : ''}
+
+[출제 요청]
+${userReq}
+
+[응답 규격 - CRITICAL]
+반드시 아래 형식의 순수 JSON만 반환하십시오. 마크다운 백틱 금지.
+{
+  "questions": [
+    {
+      "id": 1,
+      "question": "문제 내용",
+      "options": ["①선택지1", "②선택지2", "③선택지3", "④선택지4"],
+      "answer": 0,
+      "explanation": "정답 해설"
+    }
+  ]
+}
+
+answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
+
+            setQuizGenStatus('AI가 문제를 생성하고 있습니다...');
+            addLog('info', `슬라이드 ${currentSlideIndex}에 대한 퀴즈 생성 시작`, { prompt: userReq });
+
+            const res = await apiManager.enqueue(quizPrompt);
+            addLog('success', 'AI 응답 수신 완료. 파싱을 시도합니다.', { raw: res.substring(0, 100) + '...' });
+
+            // JSON 파싱 고도화
+            let cleanJson = res;
+            if (res.includes('```json')) {
+                cleanJson = res.split('```json')[1].split('```')[0].trim();
+            } else if (res.includes('```')) {
+                cleanJson = res.split('```')[1].split('```')[0].trim();
+            }
+            
+            const parsed = JSON.parse(cleanJson);
+            const questions = (parsed.questions || []).map((q: any) => ({
+                ...q,
+                type: q.type || (q.options ? 'multiple' : 'essay'), // 타입 보정
+                userAnswer: q.type === 'multiple' ? -1 : ''
+            }));
+
+            if (questions.length === 0) throw new Error("문제가 생성되지 않았습니다.");
+
+            setQuizQuestions(questions);
+            addLog('success', `${questions.length}개의 퀴즈가 성공적으로 생성되어 렌더링 준비 완료.`);
+            
+            setGeneratedQuiz(''); 
+            setQuizGenStatus('');
+
+        } catch (err: any) {
+            console.error("퀴즈 생성 실패:", err);
+            setGeneratedQuiz(`⚠️ 퀴즈 생성에 실패했습니다: ${err.message}`);
+            setQuizQuestions([]);
+        } finally {
+            setIsGeneratingQuiz(false);
+        }
+    };
+
+    const handleSelectAnswer = (qIdx: number, optIdx: number) => {
+        if (quizSubmitted) return;
+        setUserAnswers(prev => ({ ...prev, [qIdx]: optIdx }));
+    };
+
+    const handleSubmitQuiz = () => {
+        setQuizSubmitted(true);
+
+        // 오답 목록 수집
+        const incorrect = quizQuestions
+            .map((q, idx) => ({ ...q, userAnswer: userAnswers[idx], idx }))
+            .filter(q => q.userAnswer !== q.answer);
+
+        // 결과 저장
+        updateSlideData(currentSlideIndex, {
+            quiz: {
+                questions: quizQuestions,
+                incorrect: incorrect.map(q => q.id),
+                report: ''
+            }
+        });
+    };
+
+    const handleAnalyzeWeakness = async () => {
+        if (isAnalyzingWeakness) return;
+        setIsAnalyzingWeakness(true);
+        setQuizMode('report');
+
+        try {
+            const incorrect = quizQuestions
+                .map((q, idx) => ({ ...q, userAnswer: userAnswers[idx] }))
+                .filter(q => q.userAnswer !== q.answer);
+
+            if (incorrect.length === 0) {
+                setWeaknessReport('🎉 모든 문제를 맞히셨습니다! 취약점이 발견되지 않았습니다.');
+                setIsAnalyzingWeakness(false);
+                return;
+            }
+
+            const wrongSummary = incorrect.map(q =>
+                `- 문제: ${q.question}\n  오답: ${q.options[q.userAnswer]}\n  정답: ${q.options[q.answer]}\n  해설: ${q.explanation}`
+            ).join('\n\n');
+
+            const analysisPrompt = `당신은 학습 취약점 분석 전문가입니다.
+아래는 학생이 틀린 문제 목록입니다. 이를 바탕으로 학생의 핵심 취약점을 분석하고 보완 학습 방향을 제시하십시오.
+
+[슬라이드 ${currentSlideIndex} 개요]
+${currentData.summary?.substring(0, 500)}
+
+[오답 목록]
+${wrongSummary}
+
+[분석 요청]
+1. 오답 패턴에서 드러나는 개념적 취약점을 지적하십시오.
+2. 해당 취약점을 보완하기 위한 구체적인 학습 전략을 마크다운으로 서술하십시오.
+3. 친절한 한국어로 작성하십시오.`;
+
+            const report = await apiManager.enqueue(analysisPrompt);
+            setWeaknessReport(report);
+
+            // 결과 저장
+            updateSlideData(currentSlideIndex, {
+                quiz: {
+                    questions: quizQuestions,
+                    incorrect: incorrect.map(q => q.id),
+                    report
+                }
+            });
+        } catch (err: any) {
+            setWeaknessReport(`⚠️ 취약점 분석 실패: ${err.message}`);
+        } finally {
+            setIsAnalyzingWeakness(false);
+        }
+    };
+
+    const handleEssayAnswerChange = (idx: number, text: string) => {
+        if (quizSubmitted) return;
+        setUserAnswers(prev => ({ ...prev, [idx]: text }));
+    };
+
+    const handleResetQuiz = () => {
+        setQuizQuestions([]);
+        setUserAnswers({});
+        setQuizSubmitted(false);
+        setWeaknessReport('');
+        setQuizPromptInput('');
+    };
+
+    const handleSendQuestion = async () => {
+        if (!newQuestion.trim() || currentData.isAsking) return;
+
+        const question = newQuestion.trim();
+        const slideIndex = currentSlideIndex; // 현재 인덱스 캡처
+        setNewQuestion('');
+        
+        updateSlideData(slideIndex, { 
+            isAsking: true, 
+            askStatus: '학습 맥락 파악 중...' 
+        });
+
+        // 1. 낙관적 업데이트: 질문을 즉시 리스트에 추가 (답변은 로딩 상태)
+        const tempId = Date.now().toString();
+        const initialThreads = [...(currentData.aiThreads || []), {
+            id: tempId,
+            question,
+            answer: 'AI가 답변을 준비하고 있습니다...',
+            timestamp: new Date().toISOString(),
+            isPending: true // 로딩 상태 플래그
+        }];
+        updateSlideData(slideIndex, { aiThreads: initialThreads });
+
+        try {
+            updateSlideData(slideIndex, { askStatus: '슬라이드 및 강의 대본 대조 중...' });
+            
+            // 0. 대화 히스토리 구성 (현재 질문 제외 이전 내역만)
+            const history = (currentData.aiThreads || [])
+                .filter((t: any) => !t.isPending) // 생성 중인 항목 제외
+                .slice(-5) // 토큰 최적화: 최근 5개 대화만 유지
+                .map((t: any) => `User: ${t.question}\nAI: ${t.answer}`)
+                .join('\n\n');
+
+            // 1. AI에게 슬라이드 맥락 제공
+            const contextPrompt = `
+당신은 강의 자료와 교수님의 강의록을 완벽히 숙지한 AI 비서입니다.
+사용자의 질문에 대해 현재 슬라이드 내용과 강의록의 맥락을 결합하여 성실히 답변하십시오.
+
+[슬라이드 ${slideIndex} 요약]
+${currentData.summary}
+
+${currentData.relation ? `[슬라이드 간 관계 및 맥락]\n${currentData.relation}\n` : ''}
+
+${currentData.transcript ? `[교수 강의 보완 설명]\n${currentData.transcript}` : ''}
+
+${history ? `[이전 대화 맥략]\n${history}\n` : ''}
+
+[사용자 질문]
+${question}
+
+[지침]
+1. 강의록에 교수님이 강조한 내용이 있다면 이를 우선적으로 반영하십시오.
+2. 수식이 필요한 경우 LaTeX 형식을 사용하십시오.
+3. 친절하고 전문적인 한국어로 답변하십시오.
+`;
+
+            updateSlideData(slideIndex, { askStatus: '교수님의 의도를 분석하여 답변 작성 중...' });
+            
+            // 2. 스트리밍 답변 시작
+            await apiManager.stream(contextPrompt, (fullText) => {
+                // 실시간 스토어 업데이트 (청크 단위)
+                const currentThreads = useSlideStore.getState().slidesData[slideIndex]?.aiThreads || [];
+                const updatedThreads = currentThreads.map((t: any) => 
+                    t.id === tempId ? { ...t, answer: fullText, isPending: false } : t
+                );
+                updateSlideData(slideIndex, { 
+                    aiThreads: updatedThreads,
+                    askStatus: 'AI가 답변을 작성하고 있습니다...'
+                });
+            });
+
+        } catch (error: any) {
+            console.error("AI 질문 실패:", error);
+            const errorMessage = error.message.includes('타임아웃') 
+                ? '⚠️ AI 응답이 지연되고 있습니다. 잠시 후 재시도 해주세요.' 
+                : '⚠️ 답변을 가져오지 못했습니다. 네트워크 상태를 확인해 주세요.';
+                
+            const errorThreads = (useSlideStore.getState().slidesData[slideIndex]?.aiThreads || []).map((t: any) => 
+                t.id === tempId ? { ...t, answer: errorMessage, isPending: false } : t
+            );
+            updateSlideData(slideIndex, { aiThreads: errorThreads });
+        } finally {
+            updateSlideData(slideIndex, { 
+                isAsking: false, 
+                askStatus: '' 
+            });
+        }
+    };
+
+    const cleanedSummary = currentData.summary?.replace(/\\n/g, '\n').trim() || '';
+    const finalMarkdown = cleanedSummary;
 
     // 접힌 상태에서 보여줄 프리뷰: 첫 2문장
     const overviewText = globalMetadata.overview || '';
@@ -46,30 +329,58 @@ export default function AnalysisPanel() {
                         {tab.label}
                     </button>
                 ))}
+
+                {/* 글자 크기 조절 컨트롤러 */}
+                <div className="ml-auto flex items-center gap-1 self-center pr-3 pb-2">
+                    <button 
+                        onClick={() => setFontSize(prev => Math.max(12, prev - 2))}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-blue-600 transition-colors shadow-sm"
+                        title="글자 축소"
+                    >
+                        <i className="fa-solid fa-minus text-[10px]"></i>
+                    </button>
+                    <button 
+                        onClick={() => setFontSize(16)}
+                        className="px-2 h-7 flex items-center justify-center rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-500 hover:bg-slate-50 transition-colors shadow-sm"
+                        title="크기 초기화"
+                    >
+                        {Math.round((fontSize / 16) * 100)}%
+                    </button>
+                    <button 
+                        onClick={() => setFontSize(prev => Math.min(32, prev + 2))}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-blue-600 transition-colors shadow-sm"
+                        title="글자 확대"
+                    >
+                        <i className="fa-solid fa-plus text-[10px]"></i>
+                    </button>
+                </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-5" id="content-area">
                 {activeTab === 'summary' && (
                     <div className="h-full flex flex-col">
                         {globalMetadata.overview !== "데이터 없음" && (
-                            <div className="mb-5 p-4 bg-indigo-50 border border-indigo-100 rounded-xl shrink-0 shadow-sm">
+                            <div className="mb-5 p-4 bg-indigo-50 border border-indigo-100 rounded-xl shrink-0 shadow-sm transition-all duration-300">
                                 <h4 
-                                    className="text-xs font-bold text-indigo-800 mb-2 flex items-center cursor-pointer select-none"
+                                    className="text-xs font-bold text-indigo-800 flex items-center cursor-pointer select-none"
                                     onClick={() => setOverviewExpanded(!overviewExpanded)}
                                 >
                                     <i className={`fa-solid fa-chevron-${overviewExpanded ? 'down' : 'right'} mr-2 text-[10px] transition-transform`}></i>
                                     전체 프레젠테이션 흐름 분석
                                 </h4>
-                                <p className="text-[15px] text-indigo-900 leading-relaxed font-medium whitespace-pre-wrap">
-                                    {overviewExpanded || !needsCollapse ? overviewText : overviewPreview + '...'}
-                                </p>
-                                {needsCollapse && (
-                                    <button 
-                                        onClick={() => setOverviewExpanded(!overviewExpanded)}
-                                        className="text-xs text-indigo-600 font-bold mt-2 hover:text-indigo-800 transition-colors"
-                                    >
-                                        {overviewExpanded ? '접기 ▲' : '더보기 ▼'}
-                                    </button>
+                                
+                                {overviewExpanded && (
+                                    <div className="mt-3 animate-in fade-in slide-in-from-top-2 duration-300">
+                                        <p className="text-[14px] text-indigo-900 leading-relaxed font-medium whitespace-pre-wrap">
+                                            {overviewText}
+                                        </p>
+                                        <button 
+                                            onClick={() => setOverviewExpanded(false)}
+                                            className="text-[11px] text-indigo-600 font-bold mt-3 hover:text-indigo-800 transition-colors flex items-center"
+                                        >
+                                            <i className="fa-solid fa-angles-up mr-1 text-[10px]"></i> 분석 결과 접기
+                                        </button>
+                                    </div>
                                 )}
                             </div>
                         )}
@@ -86,7 +397,16 @@ export default function AnalysisPanel() {
                             </span>
                         </div>
 
-                        <div className="markdown-body text-base leading-loose bg-slate-50/50 rounded-lg p-5 flex-1 overflow-y-auto border border-slate-100">
+                        <div 
+                            className="markdown-body leading-loose bg-slate-50/50 rounded-lg px-5 py-3 flex-1 overflow-y-auto border border-slate-100"
+                            style={{ 
+                                fontSize: `${fontSize}px`,
+                                // 첫 번째 요소의 상단 여백을 강제로 제거하여 레이아웃 처짐 방지
+                            }}
+                        >
+                            <style>{`
+                                .markdown-body > *:first-child { margin-top: 0 !important; }
+                            `}</style>
                             {!isAnalyzed ? (
                                 <div className="text-center text-slate-400 mt-10 flex flex-col items-center">
                                     <i className="fa-regular fa-folder-open text-3xl mb-3 text-slate-300"></i>
@@ -119,7 +439,10 @@ export default function AnalysisPanel() {
                             </span>
                         </div>
                         
-                        <div className="text-base leading-loose bg-slate-50/50 rounded-lg p-5 flex-1 overflow-y-auto border border-slate-100">
+                        <div 
+                            className="leading-loose bg-slate-50/50 rounded-lg p-5 flex-1 overflow-y-auto border border-slate-100"
+                            style={{ fontSize: `${fontSize}px` }}
+                        >
                             {!currentData.transcript ? (
                                 <div className="text-center text-slate-400 mt-10 flex flex-col items-center">
                                     <i className="fa-regular fa-comment-dots text-3xl mb-3 text-slate-300"></i>
@@ -135,31 +458,269 @@ export default function AnalysisPanel() {
                 )}
 
                 {activeTab === 'ai' && (
-                    <div className="h-full flex flex-col relative justify-center items-center">
-                        <div id="ai-thread-list-view" className="h-full flex flex-col w-full">
-                            <h3 className="font-bold text-slate-800 text-lg mb-4 shrink-0 border-b border-slate-100 pb-2">슬라이드 맞춤 질의응답</h3>
-                            <div id="thread-list" className="flex-1 overflow-y-auto space-y-3 mb-4"></div>
-                            <button className="w-full shrink-0 bg-slate-800 text-white font-medium py-3.5 rounded-xl hover:bg-slate-700 shadow-sm disabled:opacity-50 transition-all flex items-center justify-center" disabled={!isAnalyzed}>
-                                <i className="fa-solid fa-plus mr-2"></i> 현재 슬라이드 내용 질문하기
+                    <div className="h-full flex flex-col">
+                        <h3 className="font-bold text-slate-800 text-lg mb-4 shrink-0 border-b border-slate-100 pb-2 flex justify-between items-center">
+                            <span>슬라이드 맞춤 질의응답</span>
+                            <span className="text-[10px] text-slate-400 font-normal">슬라이드 {currentSlideIndex} 맥락 기반</span>
+                        </h3>
+                        
+                        <div 
+                            className="flex-1 overflow-y-auto space-y-4 mb-4 pr-1 scroll-smooth" 
+                            id="thread-list"
+                            ref={threadListRef}
+                        >
+                            {currentData.aiThreads && currentData.aiThreads.length > 0 ? (
+                                currentData.aiThreads.map((thread: any) => (
+                                    <div key={thread.id} className="space-y-2">
+                                        <div className="flex justify-end">
+                                            <div className="bg-blue-600 text-white p-3 rounded-2xl rounded-tr-none max-w-[85%] text-sm shadow-sm">
+                                                {thread.question}
+                                            </div>
+                                        </div>
+                                        <div className="flex justify-start">
+                                            <div 
+                                            className="bg-slate-100 text-slate-800 p-4 rounded-2xl rounded-tl-none max-w-[90%] shadow-sm border border-slate-200 markdown-body leading-relaxed"
+                                            style={{ fontSize: `${fontSize}px` }}
+                                        >
+                                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+                                                    {thread.answer}
+                                                </ReactMarkdown>
+                                                <div className="text-[9px] text-slate-400 mt-2 text-right">AI Assistant</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))
+                            ) : (
+                                <div className="h-full flex flex-col items-center justify-center text-slate-400 opacity-60 px-10 text-center">
+                                    <i className="fa-solid fa-comments text-4xl mb-4"></i>
+                                    <p className="text-sm font-medium">분석된 내용 중 궁금한 점이 있으신가요?</p>
+                                    <p className="text-xs mt-1">슬라이드의 맥락을 바탕으로 AI가 상세히 설명해 드립니다.</p>
+                                </div>
+                            )}
+                            
+                            {/* 중복 로딩 안내 제거 (Thread 내부에 isPending으로 표시됨) */}
+                        </div>
+
+                        <div className="mt-auto shrink-0 space-y-2">
+                            <textarea 
+                                value={newQuestion}
+                                onChange={(e) => setNewQuestion(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                        e.preventDefault();
+                                        handleSendQuestion();
+                                    }
+                                }}
+                                placeholder="이 슬라이드에 대해 궁금한 내용을 입력하세요..."
+                                disabled={isAsking}
+                                className="w-full border border-slate-300 rounded-xl p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 min-h-[100px] resize-none shadow-inner bg-slate-50 disabled:bg-slate-100 disabled:opacity-50"
+                            />
+                            <button 
+                                onClick={handleSendQuestion}
+                                disabled={!newQuestion.trim() || currentData.isAsking}
+                                className="w-full bg-slate-900 text-white font-bold py-3.5 rounded-xl hover:bg-slate-800 shadow-md transition-all flex items-center justify-center disabled:opacity-50 disabled:grayscale"
+                            >
+                                {currentData.isAsking ? (
+                                    <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '2px solid #f3f3f3', borderTop: '2px solid #3b82f6', borderRadius: '50%', width: '14px', height: '14px', animation: 'spin 1.s linear infinite', borderTopColor: 'white' }}></div>
+                                ) : (
+                                    <i className="fa-solid fa-paper-plane mr-2 text-blue-400"></i>
+                                )}
+                                {currentData.isAsking ? (currentData.askStatus || "답변 요정에게 전송 중...") : "질문 전송하기"}
                             </button>
                         </div>
                     </div>
                 )}
 
                 {activeTab === 'quiz' && (
-                    <div className="h-full flex flex-col justify-center items-center">
+                    <div className="h-full flex flex-col">
                         <div className="flex bg-slate-100 p-1 rounded-lg mb-5 shrink-0 w-full">
                             <button className="flex-1 py-1.5 text-sm font-bold bg-white text-blue-600 rounded shadow-sm">문제풀이</button>
                             <button className="flex-1 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-700 rounded transition-colors">오답 리포트</button>
                         </div>
                         <div className="flex-1 flex flex-col h-full overflow-hidden w-full">
                             <div className="flex gap-2 mb-4 shrink-0">
-                                <input type="text" placeholder="요구사항 (예: 난이도 중, 응용 문제)" className="flex-1 border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500 shadow-sm"/>
-                                <button className="bg-indigo-600 text-white px-5 py-2.5 rounded-lg text-sm hover:bg-indigo-700 font-bold shadow-sm min-w-[80px] disabled:opacity-50 transition-colors" disabled={!isAnalyzed}>생성</button>
+                                <input 
+                                    type="text" 
+                                    value={quizPromptInput}
+                                    onChange={(e) => setQuizPromptInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            handleGenerateQuiz();
+                                        }
+                                    }}
+                                    placeholder="요구사항 (예: 난이도 중, 응용 문제, 5문제)" 
+                                    className="flex-1 border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500 shadow-sm"
+                                    disabled={isGeneratingQuiz}
+                                />
+                                <button 
+                                    onClick={handleGenerateQuiz}
+                                    className="bg-indigo-600 text-white px-5 py-2.5 rounded-lg text-sm hover:bg-indigo-700 font-bold shadow-sm min-w-[80px] disabled:opacity-50 transition-colors" 
+                                    disabled={!isAnalyzed || isGeneratingQuiz}
+                                >
+                                    {isGeneratingQuiz ? '생성중...' : '생성'}
+                                </button>
                             </div>
-                            <div id="quiz-container" className="flex-1 overflow-y-auto px-1 flex flex-col items-center text-center text-slate-400 mt-16">
-                                <i className="fa-solid fa-clipboard-question text-3xl mb-3 text-slate-300"></i>
-                                <p>생성된 퀴즈가 없습니다.</p>
+                            <div id="quiz-container" className="flex-1 overflow-y-auto px-1" style={{ fontSize: `${fontSize}px` }}>
+                                {isGeneratingQuiz && (
+                                    <div className="flex flex-col items-center justify-center text-slate-400 mt-16">
+                                        <div style={{ border: '3px solid #e2e8f0', borderTop: '3px solid #6366f1', borderRadius: '50%', width: '24px', height: '24px', animation: 'spin 1s linear infinite' }}></div>
+                                        <p className="mt-4 text-sm font-medium">{quizGenStatus}</p>
+                                    </div>
+                                )}
+                                {!isGeneratingQuiz && quizQuestions.length > 0 ? (
+                                    <div className="space-y-8 pb-10">
+                                        {quizQuestions.map((q, idx) => (
+                                            <div key={idx} className="p-5 bg-white border border-slate-200 rounded-2xl shadow-sm transition-all hover:shadow-md">
+                                                <div className="flex items-start gap-3 mb-4">
+                                                    <span className="bg-slate-900 text-white w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 mt-1">
+                                                        {idx + 1}
+                                                    </span>
+                                                    <div>
+                                                        <h4 className="font-bold text-slate-800 leading-snug">
+                                                            <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{q.question}</ReactMarkdown>
+                                                        </h4>
+                                                        <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 mt-1 block">
+                                                            {q.type === 'multiple' ? '객관식' : '서술형'}
+                                                        </span>
+                                                    </div>
+                                                </div>
+
+                                                {/* 객관식 UI */}
+                                                {q.type === 'multiple' && (
+                                                    <div className="space-y-2 mt-4 ml-9">
+                                                        {q.options.map((opt: string, optIdx: number) => {
+                                                            const isSelected = userAnswers[idx] === optIdx;
+                                                            const isCorrect = q.answer === optIdx;
+                                                            let btnClass = "w-full text-left p-3 rounded-xl border transition-all text-sm flex items-center ";
+                                                            
+                                                            if (quizSubmitted) {
+                                                                if (isCorrect) btnClass += "bg-green-50 border-green-200 text-green-700 font-bold ring-2 ring-green-100";
+                                                                else if (isSelected && !isCorrect) btnClass += "bg-red-50 border-red-200 text-red-700 opacity-80";
+                                                                else btnClass += "bg-slate-50 border-transparent text-slate-400";
+                                                            } else {
+                                                                btnClass += isSelected ? "bg-blue-50 border-blue-600 text-blue-700 shadow-sm" : "bg-white border-slate-200 hover:border-blue-300 text-slate-600 hover:bg-slate-50";
+                                                            }
+
+                                                            return (
+                                                                <button 
+                                                                    key={optIdx}
+                                                                    onClick={() => handleSelectAnswer(idx, optIdx)}
+                                                                    className={btnClass}
+                                                                >
+                                                                    <span className={`w-5 h-5 rounded-full flex items-center justify-center mr-3 text-[10px] ${isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                                                                        {quizSubmitted && isCorrect ? <i className="fa-solid fa-check"></i> : (optIdx + 1)}
+                                                                    </span>
+                                                                    {opt}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+
+                                                {/* 서술형 UI */}
+                                                {q.type === 'essay' && (
+                                                    <div className="mt-4 ml-9">
+                                                        <textarea 
+                                                            value={userAnswers[idx] || ''}
+                                                            onChange={(e) => handleEssayAnswerChange(idx, e.target.value)}
+                                                            placeholder="이곳에 답안을 작성하세요..."
+                                                            disabled={quizSubmitted}
+                                                            className="w-full p-4 bg-slate-50 border border-slate-200 rounded-xl text-sm min-h-[100px] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all resize-none shadow-inner"
+                                                        />
+                                                        {quizSubmitted && (
+                                                            <div className="mt-4 p-4 bg-indigo-50 border border-indigo-100 rounded-xl animate-in fade-in slide-in-from-top-2">
+                                                                <h5 className="text-[11px] font-bold text-indigo-800 mb-2 flex items-center">
+                                                                    <i className="fa-solid fa-lightbulb mr-2"></i> 모범 답안 및 해설
+                                                                </h5>
+                                                                <div className="text-sm text-indigo-900 leading-relaxed font-medium">
+                                                                    {q.correctAnswer || q.explanation}
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {quizSubmitted && q.explanation && q.type === 'multiple' && (
+                                                    <div className="mt-3 ml-9 text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-100 italic">
+                                                        <i className="fa-solid fa-circle-info mr-2 opacity-70"></i>
+                                                        {q.explanation}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ))}
+
+                                        <div className="pt-4 space-y-3">
+                                            {!quizSubmitted ? (
+                                                <button 
+                                                    onClick={handleSubmitQuiz}
+                                                    disabled={Object.keys(userAnswers).length < quizQuestions.length}
+                                                    className="w-full bg-slate-900 text-white font-bold py-4 rounded-2xl hover:bg-slate-800 shadow-xl transition-all flex items-center justify-center disabled:opacity-50 disabled:grayscale"
+                                                >
+                                                    <i className="fa-solid fa-check-double mr-2 text-green-400"></i>
+                                                    모든 문제 채점하기
+                                                </button>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    <button 
+                                                        onClick={handleAnalyzeWeakness}
+                                                        disabled={isAnalyzingWeakness}
+                                                        className="w-full bg-indigo-600 text-white font-bold py-4 rounded-2xl hover:bg-indigo-700 shadow-xl transition-all flex items-center justify-center disabled:opacity-50"
+                                                    >
+                                                        {isAnalyzingWeakness ? (
+                                                            <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '2px solid #f3f3f3', borderTop: '2px solid #3b82f6', borderRadius: '50%', width: '14px', height: '14px', animation: 'spin 1.s linear infinite', borderTopColor: 'white' }}></div>
+                                                        ) : (
+                                                            <i className="fa-solid fa-wand-magic-sparkles mr-2"></i>
+                                                        )}
+                                                        {isAnalyzingWeakness ? '취약점 분석 리포트 생성 중...' : '맞춤형 취약점 분석 리포트 보기'}
+                                                    </button>
+                                                    <button 
+                                                        onClick={handleResetQuiz}
+                                                        className="w-full bg-white text-slate-500 font-bold py-3 rounded-2xl border border-slate-200 hover:bg-slate-50 transition-all text-xs"
+                                                    >
+                                                        새로운 퀴즈 생성하기
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {weaknessReport && quizMode === 'report' && (
+                                            <div className="mt-8 p-6 bg-slate-900 text-slate-100 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-500 border border-slate-800 relative overflow-hidden group">
+                                                <div className="absolute top-0 right-0 p-10 opacity-10 group-hover:opacity-20 transition-opacity">
+                                                    <i className="fa-solid fa-brain text-8xl"></i>
+                                                </div>
+                                                <h3 className="text-xl font-black mb-4 flex items-center text-indigo-400">
+                                                    <i className="fa-solid fa-chart-line mr-3"></i>
+                                                    지능형 학습 취약점 리포트
+                                                </h3>
+                                                <div className="markdown-body !text-slate-300 !bg-transparent !p-0 text-sm leading-relaxed prose-invert">
+                                                    <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+                                                        {weaknessReport}
+                                                    </ReactMarkdown>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                ) : !isGeneratingQuiz && (
+                                    <div className="flex flex-col items-center text-center text-slate-400 mt-16 px-10">
+                                        <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-6 shadow-inner">
+                                            <i className="fa-solid fa-clipboard-question text-4xl text-slate-200"></i>
+                                        </div>
+                                        <p className="font-bold text-slate-600 mb-2">지능형 퀴즈 엔진이 대기 중입니다</p>
+                                        <p className="text-xs leading-relaxed">상단의 입력창에 원하는 문제 수나 난이도를 입력하고 [생성] 버튼을 눌러보세요.<br/>서술형과 객관식이 혼합된 맞춤형 문제가 제공됩니다.</p>
+                                        
+                                        <div className="mt-10 grid grid-cols-2 gap-3 w-full max-w-sm">
+                                            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-left">
+                                                <div className="text-indigo-600 font-black mb-1 text-sm">#STEP 1</div>
+                                                <div className="text-[11px] text-slate-500 font-medium">강의록 기반 문제 설계</div>
+                                            </div>
+                                            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-left">
+                                                <div className="text-green-600 font-black mb-1 text-sm">#STEP 2</div>
+                                                <div className="text-[11px] text-slate-500 font-medium">실시간 오답 및 취약점 분석</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>

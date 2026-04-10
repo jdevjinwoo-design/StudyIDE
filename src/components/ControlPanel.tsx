@@ -1,6 +1,7 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
+import { uploadProjectTranscript } from '@/actions/projectActions';
 import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
 import { useState } from 'react';
@@ -10,7 +11,8 @@ export default function ControlPanel() {
     const {
         pdfDoc, totalPages, pagesText, apiKey, setApiKey, slidesData, globalMetadata,
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
-        setPipelineStatus, setGlobalOverview, updateSlideData
+        setPipelineStatus, setGlobalOverview, updateSlideData, activeProjectId,
+        hasSourceTranscript, setHasSourceTranscript
     } = useSlideStore();
 
     const [isExporting, setIsExporting] = useState(false);
@@ -22,16 +24,16 @@ export default function ControlPanel() {
 
     const handleExportPDF = async () => {
         if (totalPages === 0 || !pdfDoc) return;
-        
+
         const confirmed = confirm(`전체 ${totalPages}장의 학습 리포트를 생성하시겠습니까? (약 ${Math.ceil(totalPages * 1.5)}초 소요)`);
         if (!confirmed) return;
 
         setIsExporting(true);
         setPipelineStatus(true, 0, "PDF 리포트 생성 중", "고해상도 이미지 렌더링 및 캡처 중...");
-        
+
         try {
             const doc = createPDFInstance();
-            
+
             for (let i = 0; i < totalPages; i++) {
                 const pageNum = i + 1;
                 setPipelineStatus(true, Math.floor((pageNum / totalPages) * 100), "리포트 생성 중", `${pageNum} / ${totalPages} 페이지 처리 중...`);
@@ -138,19 +140,19 @@ export default function ControlPanel() {
                 globalContext = parsedPhase1.globalContext;
                 const chapters = parsedPhase1.chapters || [];
                 chapterMapStr = JSON.stringify(chapters, null, 2);
-                
+
                 // 사람이 읽기 좋은 형태로 변환하여 UI에 표시
-                const chapterSummary = chapters.map((ch: any, i: number) => 
+                const chapterSummary = chapters.map((ch: any, i: number) =>
                     `${i + 1}. ${ch.chapter_name} (${ch.slides}) — ${ch.core_concept}`
                 ).join('\n');
                 const displayOverview = `${globalContext}\n\n📑 목차 흐름:\n${chapterSummary}`;
                 setGlobalOverview(displayOverview);
-                
+
                 // chapterMap 캐시 저장
                 useSlideStore.setState((state) => ({
                     globalMetadata: { ...state.globalMetadata, chapterMap: chapterMapStr }
                 }));
-                
+
                 logger.success("Phase 1 (Global Context & Chapter Map) 도출 완료");
             }
 
@@ -162,31 +164,39 @@ export default function ControlPanel() {
                 const nextSlide = currentIndex < pagesText.length - 1 ? pagesText[currentIndex + 1] : null;
                 const slideTranscript = useSlideStore.getState().slidesData[slideObj.page]?.transcript || '';
 
-                const phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하는 분석 엔진입니다. 
+                const phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하고 교수님의 강의 의도를 분석하는 학습 보조 엔진입니다. 
 
 [거시적 문맥 (목차 지도)]
 전체 요약: ${globalContext}
 전체 목차 흐름도(Chapter Map):
 ${chapterMapStr}
 
-위 거시적 문맥(목차 지도)을 바탕으로, 다음 [${slideObj.page}번] 슬라이드가 목차 상 어디에 위치하는지 파악하며 단 1장에 대해서만 심층 분석을 수행하세요.
-1. Logical Reasoning: 이 개념이 슬라이드에서 갖는 의의와 의미를 설명할 것.
-2. Deep Analysis: 슬라이드의 내용을 바탕으로 내용을 상세분석할 것. 분량은 슬라이드의 정보량에 맞게 조절하시오. 연습문제 풀이방식이 있다면 포함시킬 것.
-3. Principle & Flow: PPT 내 개념이 기저에서 어떻게 작동하는지 설명하고, 특히 앞서 제공된 "목차 지도"를 기반으로 앞/뒤 챕터와 어떻게 논리적으로 이어지는지 인과관계를 Deep Analysis 끝부분에 반드시 덧붙일 것.
+ 위 거시적 문맥(목차 지도)을 바탕으로, 다음 [${slideObj.page}번] 슬라이드가 목차 상 어디에 위치하는지 파악하며 단 1장에 대해서만 심층 분석을 수행하세요.
 
-${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 참고용 텍스트 (맥락만 파악할 것)]\n${prevSlide.text}\n` : ''}
+[분석 및 서술 가이드라인]
+1. 슬라이드 성격에 따른 분량 조절:
+   - 제목, 목차, Q&A 등 정보량이 적은 슬라이드는 아주 간결하게 처리하십시오.
+   - 정보가 집약된 본문 슬라이드는 강의록과 결합하여 심층 분석하십시오.
+2. **교수 강조점 및 뉘앙스 분석 (강의록이 있는 경우)**:
+   - 교수님이 특별히 목소리 높여 강조하거나 시간을 할애한 부분은 "중요"임을 명시하며 상세히 서술하십시오.
+   - 반대로 "참고만 하라"거나 가볍게 언급한 부분은 비중을 낮춰 실질적인 학습 우선순위를 제시하십시오.
+3. **추가 개념 설명 (명확한 구분)**:
+   - 슬라이드(PPT)에는 언급되지 않았으나, 강의록을 통해 파악된 이해에 필수적인 개념적 배경이나 보완 지식이 있다면, 반드시 상세 분석 하단에 **"### 📚 추가 개념 설명"** 이라는 제목을 명시하고 그 아래에 상세히 서술하십시오.
+4. Logical Reasoning & Principle: 이 개념이 왜 중요한지, 기저 원리가 무엇인지, 그리고 "목차 지도" 상에서 앞뒤 챕터와 어떤 논리적 연결고리를 갖는지 설명하십시오.
+
+${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 참고용 텍스트]\n${prevSlide.text}\n` : ''}
 [현재 타겟 슬라이드 ${slideObj.page} 텍스트]
 ${slideObj.text}
-${nextSlide ? `\n[다음 슬라이드 ${nextSlide.page} 참고용 텍스트 (맥락만 파악할 것)]\n${nextSlide.text}\n` : ''}
+${nextSlide ? `\n[다음 슬라이드 ${nextSlide.page} 참고용 텍스트]\n${nextSlide.text}\n` : ''}
 
-${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n${slideTranscript}\n\n-> 교수님이 특별히 강조한 뉘앙스, 비유(Analogy), 혹은 시험에 나올 법한 포인트가 대본에 있다면, 이를 "Deep Analysis" 와 "Logical Reasoning" 에 최우선으로 적극 반영하십시오.\n` : ''}
+${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강의록]\n${slideTranscript}\n` : ''}
 
 [응답 규격 - CRITICAL]
 오직 아래의 단일 JSON 객체 구조만 반환하십시오.
 {
 "page": ${slideObj.page},
-"summary": "마크다운 형식을 포함한 상세 분석 텍스트",
-"relation": "거시적 구조(목차 지도) 속에서 이 슬라이드가 맡은 구체적인 역할과 앞뒤 인과관계"
+"summary": "마크다운 형식을 포함한 심층 분석 텍스트 (추가 개념 필요 시 하단에 별도 섹션 포함)",
+"relation": "학습 흐름(목차 지도) 속에서 이 슬라이드의 위치와 앞뒤 인과관계"
 }`;
 
                 let res;
@@ -211,7 +221,7 @@ ${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n
             };
 
             const pendingSlides = pagesText.filter(p => useSlideStore.getState().slidesData[p.page]?.status !== 'analyzed');
-        
+
             if (pendingSlides.length === 0) {
                 setPipelineStatus(false, 100, "분석 완료", "모든 슬라이드가 이미 분석되어 있습니다. 추가 작업이 없습니다.");
                 return;
@@ -251,7 +261,7 @@ ${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n
             const text = ev.target?.result as string;
             const charCount = text.length;
             const preview = text.substring(0, 100).replace(/\n/g, ' ');
-            
+
             const confirmed = confirm(
                 `📄 대본 파일: ${file.name}\n` +
                 `📏 길이: ${charCount.toLocaleString()}자\n` +
@@ -259,8 +269,20 @@ ${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n
                 `이 대본을 ${totalPages}개 슬라이드에 AI 자동 매핑하시겠습니까?\n` +
                 `(Gemini API 호출 1회, 예상 비용 100~200원)`
             );
-            
+
             if (confirmed) {
+                // 1. 서버에 원본 대본 파일 저장
+                if (activeProjectId) {
+                    const formData = new FormData();
+                    formData.append('file', file);
+                    uploadProjectTranscript(activeProjectId, formData)
+                        .then(res => {
+                            if (res.success) setHasSourceTranscript(true);
+                        })
+                        .catch(e => console.error("Transcript upload failed:", e));
+                }
+                
+                // 2. AI 매핑 시작
                 await runTranscriptMapping(text);
             }
         };
@@ -268,21 +290,16 @@ ${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n
     };
 
     const runTranscriptMapping = async (text: string) => {
-        if (!apiKey) {
-            alert("Gemini API 키를 먼저 입력해주세요.");
-            return;
-        }
-
         try {
             setPipelineStatus(true, 10, "대본 파싱 중", "대본 분석 및 청크 분할 중...");
-            
+
             // Chunking
             let chunks = text.split(/\n\n+/).map(t => t.trim()).filter(t => t.length > 10);
             if (chunks.length < 5) {
                 const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
                 chunks = [];
                 let currentChunk = "";
-                for(let s of sentences) {
+                for (let s of sentences) {
                     currentChunk += s + " ";
                     if (currentChunk.length > 300) {
                         chunks.push(currentChunk.trim());
@@ -292,7 +309,7 @@ ${slideTranscript ? `[💥중요: 교수님의 실제 수업 육성 강의록]\n
                 if (currentChunk.trim().length > 0) chunks.push(currentChunk.trim());
             }
 
-            const transcriptData = chunks.map((c, idx) => `[청크 ${idx+1}]\n${c}`).join('\n\n');
+            const transcriptData = chunks.map((c, idx) => `[청크 ${idx + 1}]\n${c}`).join('\n\n');
             const slideFullData = pagesText.map(p => `[Slide ${p.page}]\n${p.text}`).join('\n');
 
             const mappingPrompt = `당신은 강의 내용을 분석해 슬라이드에 타이밍을 맞춰주는 매핑 엔진입니다.
@@ -316,7 +333,7 @@ ${transcriptData}
 ${slideFullData}`;
 
             setPipelineStatus(true, 40, "AI 대본 인덱스 매핑", `총 ${chunks.length}개의 대본 청크를 매핑 중입니다... (10~30초 소요)`);
-            
+
             let res;
             if (isTier1()) {
                 res = await apiManager.executeDirect(mappingPrompt);
@@ -330,15 +347,15 @@ ${slideFullData}`;
 
             setPipelineStatus(true, 80, "매핑 병합 중", "매핑된 데이터를 슬라이드에 결합하고 있습니다.");
 
-            for(const slidePageStr of Object.keys(mappings)) {
+            for (const slidePageStr of Object.keys(mappings)) {
                 const pageNum = parseInt(slidePageStr);
                 const chunkIds = mappings[slidePageStr] || [];
-                
+
                 const mappedText = chunkIds
                     .map((id: number) => chunks[id - 1])
                     .filter((c: string) => c)
                     .join('\n\n');
-                
+
                 if (mappedText) {
                     updateSlideData(pageNum, { transcript: mappedText });
                 }
@@ -362,28 +379,25 @@ ${slideFullData}`;
             </h3>
 
             <div className="space-y-4 flex-1 pr-2 overflow-y-auto">
-                <div>
-                    <input
-                        type="password"
-                        id="api-key-input"
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        className="w-full border border-slate-300 rounded-lg p-2.5 text-xs focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none shadow-sm"
-                        placeholder="Google Gemini API Key"
-                    />
-                </div>
 
-                <div className="bg-white p-3 rounded-xl border border-slate-200 mt-2">
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center">
-                        <i className="fa-solid fa-microphone-lines mr-1.5 text-green-600"></i>교수 강의록(대본) 자동 매핑
+                <div className="bg-white p-3 rounded-xl border border-slate-200 mt-2 relative">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                        <span className="flex items-center">
+                           <i className="fa-solid fa-microphone-lines mr-1.5 text-green-600"></i>교수 강의록(대본) 자동 매핑
+                        </span>
+                        {hasSourceTranscript && (
+                            <span className="text-[9px] bg-green-100 text-green-700 px-1.5 py-0.5 rounded-md border border-green-200 flex items-center">
+                                <i className="fa-solid fa-check-circle mr-1"></i>저장됨
+                            </span>
+                        )}
                     </label>
                     <p className="text-[10px] text-slate-500 mb-2 leading-tight">강의 스크립트(.txt)를 업로드하면 AI가 전체 맥락을 읽고 각 슬라이드에 정확히 분배합니다.</p>
                     <input
-                         type="file"
-                         accept=".txt"
-                         onChange={handleTranscriptUpload}
-                         disabled={isPipelineRunning}
-                         className="block w-full text-xs text-slate-600 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-[10px] file:font-semibold file:bg-green-100 file:text-green-800 hover:file:bg-green-200 cursor-pointer border border-slate-200 rounded-lg disabled:opacity-50"
+                        type="file"
+                        accept=".txt"
+                        onChange={handleTranscriptUpload}
+                        disabled={isPipelineRunning}
+                        className="block w-full text-xs text-slate-600 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-[10px] file:font-semibold file:bg-green-100 file:text-green-800 hover:file:bg-green-200 cursor-pointer border border-slate-200 rounded-lg disabled:opacity-50"
                     />
                 </div>
 
@@ -433,7 +447,7 @@ ${slideFullData}`;
             {/* PDF 캡처를 위한 숨겨진 렌더링 버퍼 */}
             <div style={{ position: 'fixed', left: '-9999px', top: 0, zIndex: -1 }}>
                 {isExporting && exportData && (
-                    <ExportBuffer 
+                    <ExportBuffer
                         projectName="학습 요약 리포트"
                         pageNum={exportData.pageNum}
                         slideImg={exportData.slideImg}

@@ -15,10 +15,17 @@ export default function PdfViewer() {
   const [canvases, setCanvases] = useState<number[]>([]);
 
   useEffect(() => {
-    if (hasSourcePdf && totalPages === 0 && !isRendering && activeProjectId) {
+    // 프로젝트 ID가 있고, 화면에 PDF가 없는데, 서버에 PDF가 저장되어 있다고 판단되면 자동 로드 시작
+    if (activeProjectId && hasSourcePdf && totalPages === 0 && !isRendering) {
       setIsRendering(true);
-      fetch(`/api/pdf/${activeProjectId}`)
-        .then(res => res.arrayBuffer())
+      logger.info("서버 저장소에서 PDF 자동 로드를 시도합니다...");
+      
+      // 새로 마련된 API 경로로 호출 (/api/project/[id]/pdf)
+      fetch(`/api/project/${activeProjectId}/pdf`)
+        .then(res => {
+          if (!res.ok) throw new Error("PDF 파일을 서버에서 찾을 수 없습니다.");
+          return res.arrayBuffer();
+        })
         .then(buffer => {
           const typedarray = new Uint8Array(buffer);
           return pdfjsLib.getDocument({ data: typedarray }).promise;
@@ -29,12 +36,12 @@ export default function PdfViewer() {
           const cachedPagesText = useSlideStore.getState().pagesText;
           const pages = [];
 
-          if (cachedPagesText.length >= doc.numPages) {
-            // Memory is cached properly - Skip heavy text parsing!
+          if (cachedPagesText && cachedPagesText.length >= doc.numPages) {
+            // 캐시된 텍스트가 있다면 파싱 생략 (초고속 로딩)
             for (let i = 1; i <= doc.numPages; i++) pages.push(i);
-            logger.success(`저장소에서 ${doc.numPages}장 PDF 및 캐시된 텍스트 로드 완료 (초고속 재진입)`);
+            logger.success(`[자동 복구] ${doc.numPages}장 PDF 및 분석 데이터 로드 완료`);
           } else {
-             // Need to parse (either old project or corrupted text cache)
+             // 텍스트 캐시가 없으면 리파싱
              const textItems = [];
              for (let i = 1; i <= doc.numPages; i++) {
                const page = await doc.getPage(i);
@@ -44,7 +51,7 @@ export default function PdfViewer() {
                pages.push(i);
              }
              useSlideStore.getState().setPagesText(textItems);
-             logger.success(`저장소에서 ${doc.numPages}장 PDF 복원 및 텍스트 리파싱 완료`);
+             logger.success(`[자동 복구] PDF 복원 및 텍스트 캐싱 완료`);
           }
 
           setCanvases(pages);
@@ -52,11 +59,11 @@ export default function PdfViewer() {
           setIsRendering(false);
         })
         .catch(err => {
-          logger.error(`PDF 복구 에러: ${err.message}`);
+          logger.error(`자동 복구 실패: ${err.message}`);
           setIsRendering(false);
         });
     }
-  }, [hasSourcePdf, totalPages, activeProjectId]);
+  }, [hasSourcePdf, totalPages, activeProjectId, isRendering, setPdfDoc, setTotalPages, setCurrentSlideIndex]);
 
   useEffect(() => {
     if (!containerRef.current || canvases.length === 0) return;
@@ -133,9 +140,13 @@ export default function PdfViewer() {
         if (activeProjectId) {
            const formData = new FormData();
            formData.append("file", file);
-           await uploadProjectPDF(activeProjectId, formData);
-           setHasSourcePdf(true);
-           logger.success("PDF 원본을 프로젝트 저장소에 백업했습니다.");
+           const uploadRes = await uploadProjectPDF(activeProjectId, formData);
+           if (uploadRes.success) {
+             setHasSourcePdf(true);
+             logger.success("PDF 원본을 프로젝트 저장소에 백업했습니다.");
+           } else {
+             logger.error(`서버 백업 실패: ${uploadRes.error}`);
+           }
         }
       } catch (err: any) {
         logger.error(`PDF 에러: ${err.message}`);

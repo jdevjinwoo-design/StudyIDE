@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import * as pdfjsLib from 'pdfjs-dist';
-import { saveSlideData, saveGlobalOverview, saveProjectPagesText } from '@/actions/projectActions';
+import { saveSlideData, saveGlobalOverview, saveProjectPagesText, saveThread } from '@/actions/projectActions';
 
 export interface LogEntry {
   id: string;
@@ -12,9 +12,13 @@ export interface LogEntry {
 
 export interface QuizQuestion {
   id: string;
+  type: 'multiple' | 'essay';
   question: string;
-  options: string[];
-  answerIndex?: number;
+  options?: string[];         // 객관식 전용
+  answerIndex?: number;       // 객관식 전용 (0-based)
+  correctAnswer?: string;     // 서술형 모범 답안 혹은 키워드
+  userAnswer?: string | number; // 사용자가 선택/입력한 값
+  aiFeedback?: string;        // 서술형 전용 AI 채점 결과
 }
 
 export interface SlideData {
@@ -25,9 +29,11 @@ export interface SlideData {
   aiThreads: any[];
   quiz: {
     questions: QuizQuestion[];
-    incorrect: any[];
-    report: string;
+    incorrect: string[]; // 틀린 문제 ID 목록
+    report: string;      // 취약점 분석 리포트
   };
+  isAsking?: boolean;    // 슬라이드별 질문 중 상태
+  askStatus?: string;    // 슬라이드별 진행 상태 메시지
 }
 
 export interface SlideText {
@@ -60,6 +66,8 @@ interface SlideStore {
   hydrateProject: (data: any) => void;
   hasSourcePdf: boolean;
   setHasSourcePdf: (val: boolean) => void;
+  hasSourceTranscript: boolean;
+  setHasSourceTranscript: (val: boolean) => void;
 
   setPdfDoc: (doc: pdfjsLib.PDFDocumentProxy | null) => void;
   setTotalPages: (total: number) => void;
@@ -92,14 +100,29 @@ export const useSlideStore = create<SlideStore>((set) => ({
   apiKey: "",
   hasSourcePdf: false,
   setHasSourcePdf: (val) => set({ hasSourcePdf: val }),
+  hasSourceTranscript: false,
+  setHasSourceTranscript: (val) => set({ hasSourceTranscript: val }),
   activeProjectId: null,
   setActiveProjectId: (id) => set({ activeProjectId: id }),
-  hydrateProject: (data) => set({
-    globalMetadata: data.global || { overview: "데이터 없음" },
-    slidesData: data.slides || {},
-    hasSourcePdf: data.hasPdf || false,
-    pagesText: data.pagesText || []
-  }),
+  hydrateProject: (data) => {
+    const slides = { ...(data.slides || {}) };
+    // 휘발성 상태(로딩 중 등) 초기화
+    Object.keys(slides).forEach(key => {
+      const pageNum = parseInt(key, 10);
+      slides[pageNum] = { 
+        ...slides[pageNum], 
+        isAsking: false, 
+        askStatus: '' 
+      };
+    });
+    set({
+      globalMetadata: data.global || { overview: "데이터 없음", chapterMap: "" },
+      slidesData: slides,
+      hasSourcePdf: data.hasPdf || false,
+      hasSourceTranscript: data.hasTranscript || false,
+      pagesText: data.pagesText || []
+    });
+  },
 
   setPdfDoc: (doc) => set({ pdfDoc: doc }),
   setTotalPages: (total) => set({ totalPages: total }),
@@ -130,7 +153,9 @@ export const useSlideStore = create<SlideStore>((set) => ({
         relation: "",
         transcript: state.slidesData[page]?.transcript || "",
         aiThreads: state.slidesData[page]?.aiThreads || [],
-        quiz: state.slidesData[page]?.quiz || { questions: [], incorrect: [], report: "" }
+        quiz: state.slidesData[page]?.quiz || { questions: [], incorrect: [], report: "" },
+        isAsking: state.slidesData[page]?.isAsking || false,
+        askStatus: state.slidesData[page]?.askStatus || ""
       }
     }
   })),
@@ -140,6 +165,9 @@ export const useSlideStore = create<SlideStore>((set) => ({
       const activeProjectId = state.activeProjectId;
       if (activeProjectId) {
          saveSlideData(activeProjectId, page, newData).catch(e => console.error("Slide data save error:", e));
+         if (data.aiThreads) {
+            saveThread(activeProjectId, page, data.aiThreads).catch(e => console.error("Thread data save error:", e));
+         }
       }
       return {
         slidesData: {

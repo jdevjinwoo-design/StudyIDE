@@ -62,6 +62,12 @@ export async function createProject(name: string): Promise<string> {
   return id;
 }
 
+export async function saveThread(id: string, page: number, threads: any[]) {
+  const threadsPath = path.join(DB_PATH, id, 'threads');
+  try { await fs.access(threadsPath); } catch { await fs.mkdir(threadsPath, { recursive: true }); }
+  await fs.writeFile(path.join(threadsPath, `slide_${page}.json`), JSON.stringify(threads, null, 2));
+}
+
 export async function getProjectData(id: string) {
   const projPath = path.join(DB_PATH, id);
   try {
@@ -73,15 +79,51 @@ export async function getProjectData(id: string) {
     const slidesData: Record<number, any> = {};
     const slidesPath = path.join(projPath, 'slides');
     try {
-      const slideFiles = await fs.readdir(slidesPath);
-      for (const file of slideFiles) {
-        if (file.endsWith('.json')) {
+      const slideFiles = (await fs.readdir(slidesPath)).filter(f => f.endsWith('.json'));
+      const slideContents = await Promise.all(
+        slideFiles.map(async (file) => {
           const content = await fs.readFile(path.join(slidesPath, file), 'utf8');
-          const data = JSON.parse(content);
           const pageMatch = file.match(/slide_(\d+)\.json/);
-          if (pageMatch) {
-            const pageNum = parseInt(pageMatch[1], 10);
-            slidesData[pageNum] = data;
+          return {
+            pageNum: pageMatch ? parseInt(pageMatch[1], 10) : null,
+            data: JSON.parse(content)
+          };
+        })
+      );
+      
+      for (const item of slideContents) {
+        if (item.pageNum !== null) {
+          slidesData[item.pageNum] = item.data;
+        }
+      }
+    } catch(e) {}
+    
+    // Read threads (New dedicated storage)
+    const threadsPath = path.join(projPath, 'threads');
+    try {
+      const threadFiles = (await fs.readdir(threadsPath)).filter(f => f.endsWith('.json'));
+      const threadContents = await Promise.all(
+        threadFiles.map(async (file) => {
+          const content = await fs.readFile(path.join(threadsPath, file), 'utf8');
+          const pageMatch = file.match(/slide_(\d+)\.json/);
+          return {
+            pageNum: pageMatch ? parseInt(pageMatch[1], 10) : null,
+            threads: JSON.parse(content)
+          };
+        })
+      );
+
+      for (const item of threadContents) {
+        if (item.pageNum !== null) {
+          if (slidesData[item.pageNum]) {
+            slidesData[item.pageNum].aiThreads = item.threads;
+          } else {
+            slidesData[item.pageNum] = { 
+              aiThreads: item.threads, 
+              status: 'pending', 
+              summary: '', 
+              relation: '' 
+            };
           }
         }
       }
@@ -89,6 +131,9 @@ export async function getProjectData(id: string) {
     
     // Check if PDF exists
     const hasPdf = await fs.access(path.join(projPath, 'document.pdf')).then(() => true).catch(() => false);
+    
+    // Check if Transcript exists
+    const hasTranscript = await fs.access(path.join(projPath, 'transcript.txt')).then(() => true).catch(() => false);
 
     return {
       success: true,
@@ -97,7 +142,8 @@ export async function getProjectData(id: string) {
         global: JSON.parse(globalStr),
         pagesText: JSON.parse(pagesTextStr),
         slides: slidesData,
-        hasPdf
+        hasPdf,
+        hasTranscript
       }
     };
   } catch (err) {
@@ -137,6 +183,19 @@ export async function uploadProjectPDF(id: string, formData: FormData) {
 
   const projPath = path.join(DB_PATH, id);
   await fs.writeFile(path.join(projPath, 'document.pdf'), buffer);
+  await touchUpdate(id);
+
+  return { success: true };
+}
+
+// Upload Transcript via FormData
+export async function uploadProjectTranscript(id: string, formData: FormData) {
+  const file = formData.get('file') as File;
+  if (!file) return { success: false, error: "No file found" };
+
+  const text = await file.text();
+  const projPath = path.join(DB_PATH, id);
+  await fs.writeFile(path.join(projPath, 'transcript.txt'), text, 'utf8');
   await touchUpdate(id);
 
   return { success: true };

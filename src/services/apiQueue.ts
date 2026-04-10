@@ -1,7 +1,7 @@
 import { useSlideStore } from '@/store/useSlideStore';
 
 const CONFIG = {
-    IS_TIER_1: true // Set to true to bypass the 4.5s queue delay and do async burst
+    IS_TIER_1: false // Set to true to bypass the 4.5s queue delay and do async burst
 };
 
 class ApiQueueManager {
@@ -94,7 +94,7 @@ class ApiQueueManager {
 
         while (attempts < maxRetries) {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 45000); // 타임아웃 45초로 소폭 상향
+            const timeoutId = setTimeout(() => controller.abort(), 90000); // 타임아웃 90초로 상향 (클라우드 환경 대응)
 
             try {
                 const response = await fetch('/api/generate', {

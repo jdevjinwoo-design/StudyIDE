@@ -1,17 +1,16 @@
 import { useSlideStore } from '@/store/useSlideStore';
 
 const CONFIG = {
-    IS_TIER_1: false // Set to true to bypass the 4.5s queue delay and do async burst
+    IS_TIER_1: true // Set to true to bypass the 4.5s queue delay and do async burst
 };
 
 class ApiQueueManager {
     private queue: any[] = [];
-    private isProcessing = false;
-    private cooldownMs = 4500; // 상세 분석용 안전 쿨다운 (사용자 요청 유지)
+    private runningCount = 0;
     private lastRequestTime = 0;
 
     /**
-     * 상세 분석 전용 대기열 (4.5초 간격 유지)
+     * 상세 분석 전용 대기열 (상태에 따라 간격 및 병렬 수 조정)
      */
     async enqueue(prompt: string): Promise<string> {
         return new Promise((resolve, reject) => {
@@ -21,22 +20,47 @@ class ApiQueueManager {
     }
 
     private async processQueue() {
-        if (this.isProcessing || this.queue.length === 0) return;
-        this.isProcessing = true;
-        
-        const wait = Math.max(0, this.cooldownMs - (Date.now() - this.lastRequestTime));
-        if (wait > 0) await new Promise(r => setTimeout(r, wait));
-        
+        const isTier1 = CONFIG.IS_TIER_1;
+        const maxConcurrent = isTier1 ? 2 : 1;
+        const cooldownMs = isTier1 ? 800 : 4500;
+
+        // 동시 실행 제한 및 대기열 확인
+        if (this.runningCount >= maxConcurrent || this.queue.length === 0) {
+            return;
+        }
+
+        // 쿨다운 계산
+        const now = Date.now();
+        const wait = Math.max(0, cooldownMs - (now - this.lastRequestTime));
+
+        if (wait > 0) {
+            // 다음에 다시 시도하도록 예약
+            setTimeout(() => this.processQueue(), wait);
+            return;
+        }
+
+        // 작업 시작
         const task = this.queue.shift();
+        if (!task) return;
+
+        this.runningCount++;
         this.lastRequestTime = Date.now();
-        
+        console.log(`[API Queue] Start task. Active: ${this.runningCount}/${maxConcurrent}, Queue: ${this.queue.length}`);
+
+        // 즉시 다음 작업을 위해 processQueue 호출 (병렬성 확보)
+        if (this.runningCount < maxConcurrent) {
+            this.processQueue();
+        }
+
         try {
             const res = await this.executeFetch(task.prompt);
             task.resolve(res);
         } catch (e) {
             task.reject(e);
         } finally {
-            this.isProcessing = false;
+            this.runningCount--;
+            console.log(`[API Queue] End task. Active: ${this.runningCount}/${maxConcurrent}`);
+            // 작업이 끝나면 대기 중인 다른 작업이 있을 수 있으므로 다시 체크
             this.processQueue();
         }
     }
@@ -88,7 +112,7 @@ class ApiQueueManager {
 
     private async executeFetch(prompt: string): Promise<string> {
         const customKey = useSlideStore.getState().apiKey;
-        
+
         let attempts = 0;
         const maxRetries = 5;
 
@@ -108,13 +132,13 @@ class ApiQueueManager {
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({ error: "AI 서버에 일시적인 장애가 발생했습니다." }));
-                    
+
                     if ([429, 500, 503].includes(response.status)) {
                         throw new Error(`[Retryable] ${errData.error || response.status}`);
                     }
                     throw new Error(errData.error || "HTTP Error");
                 }
-                
+
                 const data = await response.json();
                 return data.text;
             } catch (err: any) {
@@ -138,7 +162,7 @@ class ApiQueueManager {
         }
         throw new Error("현재 AI 모델에 대한 수요가 매우 높아 응답이 어렵습니다. 잠시 후 다시 시도해 주십시오.");
     }
-    
+
     getQueueLength() {
         return this.queue.length;
     }

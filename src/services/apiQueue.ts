@@ -8,6 +8,10 @@ class ApiQueueManager {
     private queue: any[] = [];
     private runningCount = 0;
     private lastRequestTime = 0;
+    
+    // 비용 추적용 카운터 (세션 기반)
+    private totalInputTokens = 0;
+    private totalOutputTokens = 0;
 
     /**
      * 상세 분석 전용 대기열 (상태에 따라 간격 및 병렬 수 조정)
@@ -133,6 +137,12 @@ class ApiQueueManager {
             }
 
             const data = await response.json();
+            
+            // 비용 로깅
+            if (data.usage) {
+                this.logCost(data.usage.promptTokenCount || 0, data.usage.candidatesTokenCount || 0);
+            }
+            
             return data.text;
         } catch (err: any) {
             clearTimeout(timeoutId);
@@ -145,6 +155,35 @@ class ApiQueueManager {
 
     getQueueLength() {
         return this.queue.length;
+    }
+
+    /**
+     * AI 비용 계산 및 디버그 출력
+     */
+    private logCost(input: number, output: number) {
+        this.totalInputTokens += input;
+        this.totalOutputTokens += output;
+
+        // Gemini 1.5 Flash 단가 (1M 토큰당 $0.075 / $0.30)
+        // 환율은 약 1,350원 기준
+        const rateInput = 0.075 / 1000000;
+        const rateOutput = 0.30 / 1000000;
+        const exchangeRate = 1350;
+
+        const currentInputCost = input * rateInput * exchangeRate;
+        const currentOutputCost = output * rateOutput * exchangeRate;
+        const currentTotal = currentInputCost + currentOutputCost;
+
+        const sessionInputCost = this.totalInputTokens * rateInput * exchangeRate;
+        const sessionOutputCost = this.totalOutputTokens * rateOutput * exchangeRate;
+        const sessionTotal = sessionInputCost + sessionOutputCost;
+
+        console.group("%c💰 Gemini AI 비용 레포트", "color: #00ff00; font-weight: bold; border-left: 3px solid #00ff00; padding-left: 10px;");
+        console.debug(`[이번 요청] Input: ${input.toLocaleString()} / Output: ${output.toLocaleString()}`);
+        console.debug(`[이번 비용] 약 ${currentTotal.toFixed(2)}원`);
+        console.debug(`[세션 누적] Input: ${this.totalInputTokens.toLocaleString()} / Output: ${this.totalOutputTokens.toLocaleString()}`);
+        console.debug(`%c[세션 누적 합계] 약 ${sessionTotal.toFixed(2)}원`, "color: #ffaa00; font-weight: bold;");
+        console.groupEnd();
     }
 }
 

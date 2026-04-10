@@ -36,7 +36,10 @@ export async function POST(req: Request) {
         if (!text) {
              return NextResponse.json({ error: "Empty candidate text" }, { status: 500 });
         }
-        return NextResponse.json({ text });
+        return NextResponse.json({ 
+            text, 
+            usage: data.usageMetadata 
+        });
 
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });

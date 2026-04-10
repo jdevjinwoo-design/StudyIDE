@@ -8,7 +8,7 @@ class ApiQueueManager {
     private queue: any[] = [];
     private runningCount = 0;
     private lastRequestTime = 0;
-    
+
     // 비용 추적용 카운터 (세션 기반)
     private totalInputTokens = 0;
     private totalOutputTokens = 0;
@@ -137,12 +137,12 @@ class ApiQueueManager {
             }
 
             const data = await response.json();
-            
+
             // 비용 로깅
             if (data.usage) {
                 this.logCost(data.usage.promptTokenCount || 0, data.usage.candidatesTokenCount || 0);
             }
-            
+
             return data.text;
         } catch (err: any) {
             clearTimeout(timeoutId);
@@ -178,11 +178,11 @@ class ApiQueueManager {
         const sessionOutputCost = this.totalOutputTokens * rateOutput * exchangeRate;
         const sessionTotal = sessionInputCost + sessionOutputCost;
 
-        console.group("%c💰 Gemini AI 비용 레포트", "color: #00ff00; font-weight: bold; border-left: 3px solid #00ff00; padding-left: 10px;");
-        console.debug(`[이번 요청] Input: ${input.toLocaleString()} / Output: ${output.toLocaleString()}`);
-        console.debug(`[이번 비용] 약 ${currentTotal.toFixed(2)}원`);
-        console.debug(`[세션 누적] Input: ${this.totalInputTokens.toLocaleString()} / Output: ${this.totalOutputTokens.toLocaleString()}`);
-        console.debug(`%c[세션 누적 합계] 약 ${sessionTotal.toFixed(2)}원`, "color: #ffaa00; font-weight: bold;");
+        console.group("%c💰 Gemini AI 비용 레포트", "color: #00ff00; font-weight: bold; border-left: 4px solid #00ff00; padding: 2px 10px;");
+        console.log(`[이번 요청] %cInput: ${input.toLocaleString()} %c/ %cOutput: ${output.toLocaleString()}`, "color: #44aaff", "color: #888", "color: #ffaaff");
+        console.log(`[이번 비용] %c약 ${currentTotal.toFixed(2)}원`, "color: #00ff00; font-weight: bold;");
+        console.log(`[세션 누적] Input: ${this.totalInputTokens.toLocaleString()} / Output: ${this.totalOutputTokens.toLocaleString()}`);
+        console.log(`%c[세션 누적 합계] 약 ${sessionTotal.toFixed(2)}원`, "background: #333; color: #ffaa00; font-weight: bold; padding: 2px 5px; border-radius: 3px;");
         console.groupEnd();
     }
 }

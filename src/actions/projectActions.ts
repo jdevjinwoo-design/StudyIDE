@@ -79,7 +79,7 @@ export async function getProjectData(id: string) {
   const { data: userData } = await supabase.auth.getUser();
   let hasPdf = false;
   let hasTranscript = false;
-  
+
   if (userData?.user) {
     const { data: files } = await supabase.storage.from('project-files').list(`${userData.user.id}/${id}`);
     if (files) {
@@ -99,7 +99,10 @@ export async function getProjectData(id: string) {
         createdAt: projData.created_at,
         updatedAt: settings.updated_at || projData.created_at
       },
-      global: { overview: settings.global_overview || "데이터 없음" },
+      global: {
+        overview: settings.global_overview || "데이터 없음",
+        chapterMap: settings.chapter_map || ""
+      },
       pagesText: settings.pages_text || [],
       slides: slidesObj,
       hasPdf,
@@ -117,25 +120,30 @@ async function touchUpdate(id: string) {
   }
 }
 
-export async function saveGlobalOverview(id: string, overview: string) {
+export async function saveGlobalOverview(id: string, overview: string, chapterMap?: string) {
   const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
   if (data) {
     const settings = data.settings as any || {};
     settings.global_overview = overview;
+    if (chapterMap) settings.chapter_map = chapterMap;
     settings.updated_at = new Date().toISOString();
     await supabase.from('projects').update({ settings }).eq('id', id);
   }
 }
 
 export async function saveSlideData(id: string, page: number, data: any) {
+  let finalSummary = data.summary || '';
+  if (data.relation && !finalSummary.includes('> **맥락 및 관계:**')) {
+    finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
+  }
   const { error } = await supabase.from('slides').upsert({
     project_id: id,
     slide_number: page,
-    summary: data.summary || '',
+    summary: finalSummary,
     ai_threads: data.aiThreads || [],
     quiz: data.quiz || []
   }, { onConflict: 'project_id, slide_number' });
-  
+
   if (!error) {
     await touchUpdate(id);
   } else {

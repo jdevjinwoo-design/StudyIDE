@@ -146,7 +146,7 @@ export default function ControlPanel() {
                     `${i + 1}. ${ch.chapter_name} (${ch.slides}) — ${ch.core_concept}`
                 ).join('\n');
                 const displayOverview = `${globalContext}\n\n📑 목차 흐름:\n${chapterSummary}`;
-                setGlobalOverview(displayOverview);
+                setGlobalOverview(displayOverview, chapterMapStr);
 
                 // chapterMap 캐시 저장
                 useSlideStore.setState((state) => ({

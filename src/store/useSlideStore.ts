@@ -52,7 +52,7 @@ interface SlideStore {
   };
   slidesData: Record<number, SlideData>;
   logs: LogEntry[];
-  
+
   // Pipeline UI
   isPipelineRunning: boolean;
   pipelineProgress: number;
@@ -75,7 +75,7 @@ interface SlideStore {
   setPagesText: (items: SlideText[]) => void;
   addPageText: (item: SlideText) => void;
   clearPagesText: () => void;
-  setGlobalOverview: (overview: string) => void;
+  setGlobalOverview: (overview: string, chapterMap?: string) => void;
   initSlideData: (page: number) => void;
   updateSlideData: (page: number, data: Partial<SlideData>) => void;
   addLog: (type: LogEntry['type'], msg: string, data?: any) => void;
@@ -109,10 +109,10 @@ export const useSlideStore = create<SlideStore>((set) => ({
     // 휘발성 상태(로딩 중 등) 초기화
     Object.keys(slides).forEach(key => {
       const pageNum = parseInt(key, 10);
-      slides[pageNum] = { 
-        ...slides[pageNum], 
-        isAsking: false, 
-        askStatus: '' 
+      slides[pageNum] = {
+        ...slides[pageNum],
+        isAsking: false,
+        askStatus: ''
       };
     });
     set({
@@ -136,11 +136,11 @@ export const useSlideStore = create<SlideStore>((set) => ({
   },
   addPageText: (item) => set((state) => ({ pagesText: [...state.pagesText, item] })),
   clearPagesText: () => set({ pagesText: [] }),
-  setGlobalOverview: (overview) => {
-    set((state) => ({ globalMetadata: { ...state.globalMetadata, overview } }));
+  setGlobalOverview: (overview, chapterMap) => {
+    set((state) => ({ globalMetadata: { ...state.globalMetadata, overview, chapterMap: chapterMap || state.globalMetadata.chapterMap } }));
     const { activeProjectId } = useSlideStore.getState();
     if (activeProjectId) {
-       saveGlobalOverview(activeProjectId, overview).catch(e => console.error("Global overview save error:", e));
+      saveGlobalOverview(activeProjectId, overview, chapterMap).catch(e => console.error("Global overview save error:", e));
     }
   },
   initSlideData: (page) => set((state) => ({
@@ -164,7 +164,7 @@ export const useSlideStore = create<SlideStore>((set) => ({
       const newData = { ...state.slidesData[page], ...data };
       const activeProjectId = state.activeProjectId;
       if (activeProjectId) {
-         saveSlideData(activeProjectId, page, newData).catch(e => console.error("Slide data save error:", e));
+        saveSlideData(activeProjectId, page, newData).catch(e => console.error("Slide data save error:", e));
       }
       return {
         slidesData: {

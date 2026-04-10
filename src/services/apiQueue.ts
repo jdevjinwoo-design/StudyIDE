@@ -114,54 +114,33 @@ class ApiQueueManager {
     private async executeFetch(prompt: string): Promise<string> {
         const customKey = useSlideStore.getState().apiKey;
 
-        let attempts = 0;
-        const maxRetries = 5;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 90000);
 
-        while (attempts < maxRetries) {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 90000); // 타임아웃 90초로 상향 (클라우드 환경 대응)
+        try {
+            const response = await fetch('/api/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prompt, customKey }),
+                signal: controller.signal
+            });
 
-            try {
-                const response = await fetch('/api/generate', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ prompt, customKey }),
-                    signal: controller.signal
-                });
+            clearTimeout(timeoutId);
 
-                clearTimeout(timeoutId);
-
-                if (!response.ok) {
-                    const errData = await response.json().catch(() => ({ error: "AI 서버에 일시적인 장애가 발생했습니다." }));
-
-                    if ([429, 500, 503].includes(response.status)) {
-                        throw new Error(`[Retryable] ${errData.error || response.status}`);
-                    }
-                    throw new Error(errData.error || "HTTP Error");
-                }
-
-                const data = await response.json();
-                return data.text;
-            } catch (err: any) {
-                clearTimeout(timeoutId);
-                attempts++;
-
-                if (err.name === 'AbortError') {
-                    console.warn(`[API] 요청 타임아웃 (${attempts}/${maxRetries})`);
-                    if (attempts >= maxRetries) {
-                        throw new Error("AI 응답 시간이 너무 길어 중단되었습니다. 작업량이 많을 수 있으니 잠시 후 다시 요청해 주세요.");
-                    }
-                } else if (err.message.includes('[Retryable]') && attempts < maxRetries) {
-                    const delay = Math.pow(2, attempts) * 1500 + Math.random() * 500;
-                    console.warn(`[API 서버 혼잡] ${err.message}. ${Math.round(delay)}ms 후 자동 재시도 중... (${attempts}/${maxRetries})`);
-                    await new Promise(r => setTimeout(r, delay));
-                } else {
-                    const finalMessage = err.message.replace('[Retryable] ', '');
-                    throw new Error(finalMessage || "서버 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.");
-                }
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({ error: "AI 서버에 일시적인 장애가 발생했습니다." }));
+                throw new Error(errData.error || "HTTP Error");
             }
+
+            const data = await response.json();
+            return data.text;
+        } catch (err: any) {
+            clearTimeout(timeoutId);
+            if (err.name === 'AbortError') {
+                throw new Error("AI 응답 시간이 너무 길어 중단되었습니다. 작업량이 많을 수 있으니 잠시 후 다시 요청해 주세요.");
+            }
+            throw new Error(err.message || "서버 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.");
         }
-        throw new Error("현재 AI 모델에 대한 수요가 매우 높아 응답이 어렵습니다. 잠시 후 다시 시도해 주십시오.");
     }
 
     getQueueLength() {

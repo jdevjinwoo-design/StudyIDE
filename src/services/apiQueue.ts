@@ -25,6 +25,7 @@ class ApiQueueManager {
         const cooldownMs = isTier1 ? 800 : 4500;
 
         // 동시 실행 제한 및 대기열 확인
+
         if (this.runningCount >= maxConcurrent || this.queue.length === 0) {
             return;
         }

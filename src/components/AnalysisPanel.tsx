@@ -29,7 +29,7 @@ export default function AnalysisPanel() {
     const [quizMode, setQuizMode] = useState<'solve'|'report'>('solve');
     const [weaknessReport, setWeaknessReport] = useState('');
     const [isAnalyzingWeakness, setIsAnalyzingWeakness] = useState(false);
-    const [visionUserRequest, setVisionUserRequest] = useState('');
+    const [visionRequest, setVisionRequest] = useState('');
 
     // Auto-scroll effect
     useEffect(() => {
@@ -254,14 +254,14 @@ ${wrongSummary}
             updateSlideData(currentSlideIndex, { askStatus: '시각적 정보 분석 중 (Gemini Vision)...' });
 
             // 2. Vision API 호출
-            const visionPrompt = `이 슬라이드 이미지를 분석하여 텍스트만으로는 알 수 없는 시각적 핵심 정보를 추출하십시오. 
+            const basePrompt = `이 슬라이드 이미지를 분석하여 텍스트만으로는 알 수 없는 시각적 핵심 정보를 추출하십시오. 
 도표, 그래프의 수치나 트렌드, 그림의 의미, 그리고 슬라이드 전체의 레이아웃 의도를 포함하여 3~5문장으로 요약하십시오. 
-
-[사용자 특별 요청 사항]:
-${visionUserRequest || "전체적인 시각적 맥락을 상세히 분석해줘."}
-
 또한, 슬라이드 내에 **실제 연습문제나 예제**가 포함되어 있다면 상세한 풀이 과정을 포함하십시오. (단, 문제가 보이지 않는다면 절대 풀이를 지어내지 마십시오.)
 이 요약은 나중에 Q&A에서 맥락으로 사용될 것이므로 매우 구체적으로 작성하십시오.`;
+
+            const visionPrompt = visionRequest.trim() 
+                ? `사용자 특별 요청 사항: "${visionRequest}"\n\n위 요청 사항을 최우선적으로 반영하여 다음 분석을 수행하십시오.\n\n${basePrompt}`
+                : basePrompt;
 
             const response = await fetch('/api/generate/vision', {
                 method: 'POST',
@@ -285,6 +285,7 @@ ${visionUserRequest || "전체적인 시각적 맥락을 상세히 분석해줘.
                 isAnalyzingImage: false,
                 askStatus: ''
             });
+            setVisionRequest(''); // 요청 완료 후 입력창 초기화
 
             // 로그 기록 (상세 분석 로그 활용)
             if (activeProjectId) {
@@ -552,23 +553,41 @@ ${question}
 
                                 {/* Step 2: 이미지 분석 결과 및 버튼 */}
                                 <div className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl relative overflow-hidden">
-                                    <div className="flex justify-between items-center mb-3">
-                                        <h5 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center">
-                                            <i className="fa-solid fa-eye mr-2"></i> 시각적 분석 데이터 (Vision)
-                                        </h5>
+                                    <div className="flex flex-col space-y-3 mb-4">
+                                        <div className="flex justify-between items-center">
+                                            <h5 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center">
+                                                <i className="fa-solid fa-eye mr-2"></i> 시각적 분석 데이터 (Vision)
+                                            </h5>
+                                            {!currentData.imageOverview && (
+                                                <button 
+                                                    onClick={handleImageAnalysis}
+                                                    disabled={currentData.isAnalyzingImage}
+                                                    className="text-[10px] bg-indigo-600 text-white px-3 py-1.5 rounded-lg font-bold shadow-sm hover:bg-indigo-700 transition-colors flex items-center disabled:opacity-50"
+                                                >
+                                                    {currentData.isAnalyzingImage ? (
+                                                        <i className="fa-solid fa-spinner fa-spin mr-1"></i>
+                                                    ) : (
+                                                        <i className="fa-solid fa-wand-magic-sparkles mr-1"></i>
+                                                    )}
+                                                    이미지 상세 분석 요청
+                                                </button>
+                                            )}
+                                        </div>
+
                                         {!currentData.imageOverview && (
-                                            <button 
-                                                onClick={handleImageAnalysis}
-                                                disabled={currentData.isAnalyzingImage}
-                                                className="text-[10px] bg-indigo-600 text-white px-3 py-1.5 rounded-lg font-bold shadow-sm hover:bg-indigo-700 transition-colors flex items-center disabled:opacity-50"
-                                            >
-                                                {currentData.isAnalyzingImage ? (
-                                                    <i className="fa-solid fa-spinner fa-spin mr-1"></i>
-                                                ) : (
-                                                    <i className="fa-solid fa-wand-magic-sparkles mr-1"></i>
-                                                )}
-                                                이미지 상세 분석 요청
-                                            </button>
+                                            <div className="relative">
+                                                <input 
+                                                    type="text"
+                                                    value={visionRequest}
+                                                    onChange={(e) => setVisionRequest(e.target.value)}
+                                                    placeholder="질문이나 특별 분석 요청 (예: 도표를 표로 정리해줘)"
+                                                    className="w-full bg-white border border-slate-200 rounded-lg py-2.5 px-3.5 text-[12px] text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none transition-all pr-12 shadow-sm"
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' && !currentData.isAnalyzingImage) handleImageAnalysis();
+                                                    }}
+                                                />
+                                                <div className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-300 font-bold uppercase">Prompt</div>
+                                            </div>
                                         )}
                                     </div>
                                     
@@ -583,18 +602,10 @@ ${question}
                                             </button>
                                         </div>
                                     ) : (
-                                        <div className="space-y-3">
-                                            <p className="text-[12px] text-slate-400 italic leading-snug">
-                                                표, 그래프 등 시각적 요소가 많은 슬라이드인가요? <br/>
-                                                Gemini Vision으로 이미지에 대해 궁금한 점을 직접 물어보세요.
-                                            </p>
-                                            <textarea
-                                                value={visionUserRequest}
-                                                onChange={(e) => setVisionUserRequest(e.target.value)}
-                                                placeholder="예: 이 차트의 추세를 분석해줘 / 이 그림의 상징이 뭐야?"
-                                                className="w-full p-3 bg-white border border-slate-200 rounded-lg text-xs min-h-[60px] focus:ring-2 focus:ring-indigo-100 outline-none transition-all resize-none shadow-sm"
-                                            />
-                                        </div>
+                                        <p className="text-[12px] text-slate-400 italic">
+                                            표, 그래프 등 시각적 요소가 많은 슬라이드인가요? <br/>
+                                            Gemini Vision을 사용하여 이미지를 정밀 분석해보세요.
+                                        </p>
                                     )}
                                     
                                     {currentData.isAnalyzingImage && (

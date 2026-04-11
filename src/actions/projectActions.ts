@@ -173,11 +173,14 @@ export async function logGlobalAi(projectId: string, request: any, response: any
 
 export async function logDetailAi(projectId: string, slideNo: number, request: any, response: any, inputTokens?: number, outputTokens?: number) {
   try {
-    // 이미지가 포함된 경우 DB 용량을 위해 로그에서는 이미지를 제외하거나 요약할 수 있습니다.
-    const cleanRequest = { ...request };
-    if (cleanRequest.image) cleanRequest.image = "(BASE64_IMAGE_DATA_OMITTED_FOR_LOG)";
+    // request가 객체인 경우에만 이미지 데이터 생략 처리를 수행 (Vision 분석 등)
+    let cleanRequest = request;
+    if (typeof request === 'object' && request !== null) {
+      cleanRequest = { ...request };
+      if (cleanRequest.image) cleanRequest.image = "(BASE64_IMAGE_DATA_OMITTED_FOR_LOG)";
+    }
 
-    await supabase.from('ai_logs_slide_detail').upsert({
+    const { error } = await supabase.from('ai_logs_slide_detail').upsert({
       project_id: projectId,
       slide_no: slideNo,
       request: cleanRequest,
@@ -185,9 +188,13 @@ export async function logDetailAi(projectId: string, slideNo: number, request: a
       input_tokens: inputTokens,
       output_tokens: outputTokens,
       created_at: new Date().toISOString()
-    });
+    }, { onConflict: 'project_id, slide_no' });
+
+    if (error) {
+      console.error("Detail AI log Supabase Error:", error.message, error.details);
+    }
   } catch (e) {
-    console.error("Detail AI log failed:", e);
+    console.error("Detail AI log Exception:", e);
   }
 }
 

@@ -69,9 +69,10 @@ export async function getProjectData(id: string) {
       slidesObj[s.slide_number] = {
         aiThreads: s.ai_threads || [],
         summary: summary,
-        quiz: s.quiz || [],
+        quiz: s.quiz?.questions ? s.quiz : { questions: Array.isArray(s.quiz) ? s.quiz : [], incorrect: [], report: "" },
         status: isAnalyzed ? 'analyzed' : 'pending',
-        relation: ''
+        relation: '',
+        memo: s.quiz?.memo || ""
       };
     });
   }
@@ -134,16 +135,15 @@ export async function saveGlobalOverview(id: string, overview: string, chapterMa
 export async function saveSlideData(id: string, page: number, data: any) {
   let finalSummary = data.summary || '';
   if (data.relation && !finalSummary.includes('> **맥락 및 관계:**')) {
-    finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
+      finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
   }
   const { error } = await supabase.from('slides').upsert({
     project_id: id,
     slide_number: page,
     summary: finalSummary,
     ai_threads: data.aiThreads || [],
-    quiz: data.quiz || []
+    quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "" }
   }, { onConflict: 'project_id, slide_number' });
-
   if (!error) {
     await touchUpdate(id);
   } else {

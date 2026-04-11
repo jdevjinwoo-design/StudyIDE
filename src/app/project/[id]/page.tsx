@@ -32,15 +32,18 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
   }, [resolvedParams.id, setActiveProjectId, hydrateProject]);
 
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
+    const handleMove = (clientX: number) => {
        if (!isDraggingRef.current) return;
-       const newWidth = (e.clientX / window.innerWidth) * 100;
+       const newWidth = (clientX / window.innerWidth) * 100;
        if (newWidth > 20 && newWidth < 80) {
           setLeftWidth(newWidth);
        }
     };
 
-    const handleMouseUp = () => {
+    const handleMouseMove = (e: MouseEvent) => handleMove(e.clientX);
+    const handleTouchMove = (e: TouchEvent) => handleMove(e.touches[0].clientX);
+
+    const handleUp = () => {
        if (isDraggingRef.current) {
           isDraggingRef.current = false;
           document.body.style.cursor = 'default';
@@ -49,10 +52,15 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
     };
 
     window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('mouseup', handleUp);
+    window.addEventListener('touchmove', handleTouchMove);
+    window.addEventListener('touchend', handleUp);
+    
     return () => {
        window.removeEventListener('mousemove', handleMouseMove);
-       window.removeEventListener('mouseup', handleMouseUp);
+       window.removeEventListener('mouseup', handleUp);
+       window.removeEventListener('touchmove', handleTouchMove);
+       window.removeEventListener('touchend', handleUp);
     };
   }, []);
 
@@ -120,6 +128,7 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
           <div
             className="w-1.5 bg-slate-200 hover:bg-blue-400 cursor-col-resize z-30 transition-colors flex-shrink-0"
             onMouseDown={handleMouseDown}
+            onTouchStart={handleMouseDown}
           />
         )}
         

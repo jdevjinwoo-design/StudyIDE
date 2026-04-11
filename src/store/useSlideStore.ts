@@ -34,6 +34,7 @@ export interface SlideData {
   };
   isAsking?: boolean;    // 슬라이드별 질문 중 상태
   askStatus?: string;    // 슬라이드별 진행 상태 메시지
+  memo?: string;         // 사용자 메모
 }
 
 export interface SlideText {
@@ -155,7 +156,8 @@ export const useSlideStore = create<SlideStore>((set) => ({
         aiThreads: state.slidesData[page]?.aiThreads || [],
         quiz: state.slidesData[page]?.quiz || { questions: [], incorrect: [], report: "" },
         isAsking: state.slidesData[page]?.isAsking || false,
-        askStatus: state.slidesData[page]?.askStatus || ""
+        askStatus: state.slidesData[page]?.askStatus || "",
+        memo: state.slidesData[page]?.memo || ""
       }
     }
   })),

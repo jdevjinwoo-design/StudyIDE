@@ -400,7 +400,7 @@ ${question}
                         </div>
 
                         <div 
-                            className="markdown-body leading-loose bg-slate-50/50 rounded-lg px-5 py-3 flex-1 overflow-y-auto border border-slate-100"
+                            className="markdown-body leading-loose bg-slate-50/50 rounded-lg px-5 py-3 flex-1 overflow-y-auto border border-slate-100 mb-4 shadow-inner"
                             style={{ 
                                 fontSize: `${fontSize}px`,
                                 // 첫 번째 요소의 상단 여백을 강제로 제거하여 레이아웃 처짐 방지
@@ -423,6 +423,20 @@ ${question}
                                   {finalMarkdown}
                                 </ReactMarkdown>
                             )}
+                        </div>
+
+                        {/* 내 메모 영역 */}
+                        <div className="shrink-0 flex flex-col mt-auto pb-2">
+                            <h4 className="text-sm font-bold text-slate-700 mb-2 flex items-center">
+                                <i className="fa-solid fa-pen-to-square mr-2 text-blue-500"></i>
+                                내 메모
+                            </h4>
+                            <textarea
+                                value={currentData.memo || ''}
+                                onChange={(e) => updateSlideData(currentSlideIndex, { memo: e.target.value })}
+                                placeholder="이 슬라이드에 대한 개인적인 학습 메모를 작성하세요... (자동 저장됩니다)"
+                                className="w-full min-h-[120px] p-3 rounded-xl border border-slate-200 bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all resize-y text-sm text-slate-700 shadow-sm"
+                            />
                         </div>
                     </div>
                 )}

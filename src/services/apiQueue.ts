@@ -22,9 +22,9 @@ class ApiQueueManager {
     private totalInputTokens = 0;
     private totalOutputTokens = 0;
 
-    async enqueue(prompt: string): Promise<AiResponse> {
+    async enqueue(prompt: string, imageBase64?: string): Promise<AiResponse> {
         return new Promise((resolve, reject) => {
-            this.queue.push({ prompt, resolve, reject });
+            this.queue.push({ prompt, imageBase64, resolve, reject });
             this.processQueue();
         });
     }
@@ -121,11 +121,11 @@ class ApiQueueManager {
         }
     }
 
-    async executeDirect(prompt: string): Promise<AiResponse> {
-        return await this.executeFetch(prompt);
+    async executeDirect(prompt: string, imageBase64?: string): Promise<AiResponse> {
+        return await this.executeFetch(prompt, imageBase64);
     }
 
-    private async executeFetch(prompt: string): Promise<AiResponse> {
+    private async executeFetch(prompt: string, imageBase64?: string): Promise<AiResponse> {
         const customKey = useSlideStore.getState().apiKey;
 
         const controller = new AbortController();
@@ -135,7 +135,7 @@ class ApiQueueManager {
             const response = await fetch('/api/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt, customKey }),
+                body: JSON.stringify({ prompt, customKey, imageBase64 }),
                 signal: controller.signal
             });
 

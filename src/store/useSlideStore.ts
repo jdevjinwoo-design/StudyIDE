@@ -63,6 +63,11 @@ interface SlideStore {
   pipelineStatusTitle: string;
   pipelineStatusDetail: string;
   apiKey: string;
+  analysisMode: 'deep' | 'lite';
+  setAnalysisMode: (mode: 'deep' | 'lite') => void;
+  apiLogs: any[];
+  addApiLog: (log: any) => void;
+  clearApiLogs: () => void;
 
   // Project Integration
   activeProjectId: string | null;
@@ -102,6 +107,11 @@ export const useSlideStore = create<SlideStore>((set) => ({
   pipelineStatusTitle: "대기중",
   pipelineStatusDetail: "대기 중",
   apiKey: "",
+  analysisMode: 'deep',
+  setAnalysisMode: (mode) => set({ analysisMode: mode }),
+  apiLogs: [],
+  addApiLog: (log) => set((state) => ({ apiLogs: [...state.apiLogs, { ...log, timestamp: new Date().toISOString() }] })),
+  clearApiLogs: () => set({ apiLogs: [] }),
   hasSourcePdf: false,
   setHasSourcePdf: (val) => set({ hasSourcePdf: val }),
   hasSourceTranscript: false,

@@ -12,7 +12,7 @@ export default function ControlPanel() {
         pdfDoc, totalPages, pagesText, apiKey, setApiKey, slidesData, globalMetadata,
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
         setPipelineStatus, setGlobalOverview, updateSlideData, activeProjectId,
-        hasSourceTranscript, setHasSourceTranscript
+        hasSourceTranscript, setHasSourceTranscript, analysisMode, setAnalysisMode
     } = useSlideStore();
 
     const [isExporting, setIsExporting] = useState(false);
@@ -104,10 +104,14 @@ export default function ControlPanel() {
         try {
             const existingOverview = useSlideStore.getState().globalMetadata.overview;
             const existingChapterMap = useSlideStore.getState().globalMetadata.chapterMap;
-            let globalContext: string;
-            let chapterMapStr: string;
+            let globalContext: string = "";
+            let chapterMapStr: string = "";
+            const currentMode = useSlideStore.getState().analysisMode;
 
-            if (existingOverview && existingOverview !== "데이터 없음" && existingChapterMap) {
+            if (currentMode === 'lite') {
+                logger.info("Phase 1 스킵: Lite (이미지 분석) 모드 작동 중");
+                setPipelineStatus(true, 10, "진행중", "경량 모드로 상세 분석을 준비합니다...");
+            } else if (existingOverview && existingOverview !== "데이터 없음" && existingChapterMap) {
                 // Phase 1 스킵 — 기존 캐시 사용
                 globalContext = existingOverview;
                 chapterMapStr = existingChapterMap;
@@ -178,7 +182,26 @@ export default function ControlPanel() {
                 const nextSlide = currentIndex < pagesText.length - 1 ? pagesText[currentIndex + 1] : null;
                 const slideTranscript = useSlideStore.getState().slidesData[slideObj.page]?.transcript || '';
 
-                const phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하고 교수님의 강의 의도를 분석하는 학습 보조 엔진입니다. 
+                let phase2Prompt = '';
+                let imageBase64: string | undefined = undefined;
+
+                if (currentMode === 'lite') {
+                    const canvas = document.querySelector(`canvas[data-page="${slideObj.page}"]`) as HTMLCanvasElement;
+                    if (canvas) {
+                        imageBase64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+                    }
+                    phase2Prompt = `당신은 핵심만 간결하게 짚어주는 학습 요약기입니다.
+첨부된 슬라이드 이미지를 분석하고 핵심 내용을 추출하십시오.
+
+[응답 규격 - CRITICAL]
+오직 아래의 단일 JSON 객체 구조만 반환하십시오.
+{
+"page": ${slideObj.page},
+"summary": "마크다운 형식을 포함한 슬라이드 핵심 요약 (10문장 내외)",
+"relation": "핵심 개념 키워드 나열"
+}`;
+                } else {
+                    phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하고 교수님의 강의 의도를 분석하는 학습 보조 엔진입니다. 
 
 [거시적 문맥 (목차 지도)]
 전체 요약: ${globalContext}
@@ -215,12 +238,13 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
 "summary": "마크다운 형식을 포함한 심층 분석 텍스트 (추가 개념 필요 시 하단에 별도 섹션 포함)",
 "relation": "학습 흐름(목차 지도) 속에서 이 슬라이드의 위치와 앞뒤 인과관계"
 }`;
+                }
 
                 let result;
                 if (isTier1()) {
-                    result = await apiManager.executeDirect(phase2Prompt);
+                    result = await apiManager.executeDirect(phase2Prompt, imageBase64);
                 } else {
-                    result = await apiManager.enqueue(phase2Prompt);
+                    result = await apiManager.enqueue(phase2Prompt, imageBase64);
                 }
 
                 try {
@@ -460,10 +484,24 @@ ${slideFullData}`;
                     {isExporting ? "리포트 생성 중..." : "PDF 통합 학습 리포트 내보내기"}
                 </button>
 
+                <div className="flex items-center justify-between mb-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                    <span className="text-xs font-bold text-slate-600 flex items-center">
+                        <i className={`fa-solid ${analysisMode === 'deep' ? 'fa-brain text-indigo-500' : 'fa-bolt text-blue-500'} mr-2`}></i>
+                        {analysisMode === 'deep' ? '프리미엄 텍스트 분석' : '경제형 이미지 분석'}
+                    </span>
+                    <button
+                        onClick={() => setAnalysisMode(analysisMode === 'deep' ? 'lite' : 'deep')}
+                        disabled={isPipelineRunning}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${analysisMode === 'lite' ? 'bg-blue-500' : 'bg-indigo-500'}`}
+                    >
+                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${analysisMode === 'lite' ? 'translate-x-6' : 'translate-x-1'}`} />
+                    </button>
+                </div>
+
                 <button
                     onClick={triggerSequentialUpdate}
                     id="btn-update"
-                    className="w-full shrink-0 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold py-3.5 px-4 rounded-xl text-sm transition-all shadow-md flex justify-center items-center disabled:opacity-50 disabled:grayscale"
+                    className={`w-full shrink-0 text-white font-bold py-3.5 px-4 rounded-xl text-sm transition-all shadow-md flex justify-center items-center disabled:opacity-50 disabled:grayscale ${analysisMode === 'lite' ? 'bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600' : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'}`}
                     disabled={isPipelineRunning}
                 >
                     {isPipelineRunning ? (
@@ -471,7 +509,7 @@ ${slideFullData}`;
                     ) : (
                         <i className="fa-solid fa-play mr-2"></i>
                     )}
-                    {isPipelineRunning ? " 파이프라인 가동 중..." : " 순차적 상세 분석 파이프라인 가동"}
+                    {isPipelineRunning ? " 파이프라인 가동 중..." : (analysisMode === 'lite' ? " 경량(이미지) 분석 파이프라인 가동" : " 프리미엄(텍스트) 분석 파이프라인 가동")}
                 </button>
             </div>
 

@@ -7,7 +7,7 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
     try {
         const body = await req.json();
-        const { prompt, customKey } = body;
+        const { prompt, customKey, imageBase64 } = body;
         
         // Use provided custom key from control panel, otherwise fallback to local ENV.
         const apiKey = customKey || process.env.GEMINI_API_KEY;
@@ -18,7 +18,19 @@ export async function POST(req: Request) {
         }
 
         const url = `${API_BASE_URL}/${AI_MODELS.ANALYSIS}:generateContent?key=${apiKey}`;
-        const payload = { contents: [{ parts: [{ text: prompt }] }] };
+        
+        const parts: any[] = [];
+        if (imageBase64) {
+            parts.push({
+                inlineData: {
+                    mimeType: "image/jpeg",
+                    data: imageBase64
+                }
+            });
+        }
+        parts.push({ text: prompt });
+
+        const payload = { contents: [{ parts }] };
 
         const response = await fetch(url, {
             method: 'POST',

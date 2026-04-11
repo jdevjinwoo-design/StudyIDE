@@ -154,77 +154,55 @@ export async function saveSlideData(id: string, page: number, data: any) {
 }
 
 /**
- * AI 로그 저장 함수들 (Composite Key 기반 Upsert)
+ * AI 로그 저장 함수들 (Supabase Storage 파일 기반)
  */
 
-export async function logGlobalAi(projectId: string, request: any, response: any, inputTokens?: number, outputTokens?: number) {
+export async function appendApiLogToFile(projectId: string, logEntry: any) {
   try {
-    const { error } = await supabase.from('ai_logs_global').upsert({
-      project_id: projectId,
-      request,
-      response,
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      created_at: new Date().toISOString()
-    });
-    if (error) {
-      console.error("Global Log Error:", error);
-      window.alert("Global Log DB Error: " + error.message);
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData?.user) return;
+    
+    const path = `${userData.user.id}/${projectId}/api_history.json`;
+    let history: any[] = [];
+    
+    // 기존 로그 파일 가져오기 시도
+    const { data: existingData } = await supabase.storage.from('project-files').download(path);
+    if (existingData) {
+      try {
+        const text = await existingData.text();
+        history = JSON.parse(text);
+      } catch (e) {}
     }
-  } catch (e: any) {
-    console.error("Global AI log failed:", e);
-    window.alert("Global Log Exception: " + e.message);
+
+    history.push({ timestamp: new Date().toISOString(), ...logEntry });
+
+    // 업데이트된 로그 파일 업로드
+    const file = new File([JSON.stringify(history, null, 2)], 'api_history.json', { type: 'application/json' });
+    const { error } = await supabase.storage.from('project-files').upload(path, file, { upsert: true });
+    
+    if (error) {
+      console.error("API Log Upload Error:", error);
+    }
+  } catch (e) {
+    console.error("API Log Exception:", e);
   }
+}
+
+export async function logGlobalAi(projectId: string, request: any, response: any, inputTokens?: number, outputTokens?: number) {
+  await appendApiLogToFile(projectId, { type: 'global', request, response, inputTokens, outputTokens });
 }
 
 export async function logDetailAi(projectId: string, slideNo: number, request: any, response: any, inputTokens?: number, outputTokens?: number) {
-  try {
-    let cleanRequest = request;
-    if (typeof request === 'object' && request !== null) {
-      cleanRequest = { ...request };
-      if (cleanRequest.image) cleanRequest.image = "(BASE64_IMAGE_DATA_OMITTED_FOR_LOG)";
-    }
-
-    const { error } = await supabase.from('ai_logs_slide_detail').upsert({
-      project_id: projectId,
-      slide_no: slideNo,
-      request: cleanRequest,
-      response,
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      created_at: new Date().toISOString()
-    }, { onConflict: 'project_id, slide_no' });
-
-    if (error) {
-      console.error("Detail AI log Supabase Error:", error.message, error.details);
-      window.alert("Detail Log DB Error: " + error.message);
-    }
-  } catch (e: any) {
-    console.error("Detail AI log Exception:", e);
-    window.alert("Detail Log Exception: " + e.message);
+  let cleanRequest = request;
+  if (typeof request === 'object' && request !== null) {
+    cleanRequest = { ...request };
+    if (cleanRequest.image) cleanRequest.image = "(BASE64_IMAGE_DATA_OMITTED_FOR_LOG)";
   }
+  await appendApiLogToFile(projectId, { type: 'detail', slideNo, request: cleanRequest, response, inputTokens, outputTokens });
 }
 
 export async function logQnaAi(projectId: string, slideNo: number, talkNo: number, request: any, response: any, inputTokens?: number, outputTokens?: number) {
-  try {
-    const { error } = await supabase.from('ai_logs_qna').upsert({
-      project_id: projectId,
-      slide_no: slideNo,
-      talk_no: talkNo,
-      request,
-      response,
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      created_at: new Date().toISOString()
-    });
-    if (error) {
-      console.error("QnA Log Error:", error);
-      window.alert("QnA Log DB Error: " + error.message);
-    }
-  } catch (e: any) {
-    console.error("Qna AI log failed:", e);
-    window.alert("QnA Log Exception: " + e.message);
-  }
+  await appendApiLogToFile(projectId, { type: 'qna', slideNo, talkNo, request, response, inputTokens, outputTokens });
 }
 
 export async function uploadProjectPDF(id: string, formData: FormData) {

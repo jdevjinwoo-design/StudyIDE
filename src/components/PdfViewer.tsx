@@ -161,7 +161,7 @@ export default function PdfViewer() {
   };
   
   return (
-    <div className="w-1/2 flex flex-col h-full border-r border-slate-200 bg-slate-50">
+    <div className="w-full flex flex-col h-full border-r border-slate-200 bg-slate-50">
         <div className="flex justify-between items-center p-4 bg-white border-b border-slate-200 shrink-0 shadow-sm z-10 w-full">
             <h2 className="text-lg font-bold text-slate-700 flex items-center">
                 <i className="fa-solid fa-file-pdf mr-2 text-red-500"></i>
@@ -288,9 +288,6 @@ function PdfCanvas({ pageNum, isActive }: { pageNum: number, isActive: boolean }
               className={`max-w-[95%] h-auto shadow-[0_10px_30px_rgba(0,0,0,0.1)] bg-white border-2 transition-all duration-300 pdf-page-canvas rounded-xl cursor-pointer hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.15)] ${isActive ? 'ring-4 ring-blue-500 border-transparent' : 'border-slate-300'}`}
               onClick={() => canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
           ></canvas>
-          <div className="absolute top-4 left-6 bg-slate-900/80 text-white text-xs px-3 py-1 rounded-full font-bold backdrop-blur-sm pointer-events-none shadow-md border border-white/10">
-              Slide {pageNum}
-          </div>
       </div>
   );
 }

@@ -315,7 +315,7 @@ ${question}
     const needsCollapse = overviewText.length > overviewPreview.length + 20;
 
     return (
-        <div className="w-1/2 flex flex-col h-full relative bg-white shadow-[-4px_0_15px_rgba(0,0,0,0.03)] z-20">
+        <div className="w-full flex flex-col h-full relative bg-white shadow-[-4px_0_15px_rgba(0,0,0,0.03)] z-20">
             <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto shrink-0 relative px-2 pt-2">
                 {[
                     { id: 'summary', label: '내용 정리' },

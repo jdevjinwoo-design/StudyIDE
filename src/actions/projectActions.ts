@@ -138,16 +138,63 @@ export async function saveSlideData(id: string, page: number, data: any) {
       finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
   }
   const { error } = await supabase.from('slides').upsert({
-    project_id: id,
     slide_number: page,
     summary: finalSummary,
     ai_threads: data.aiThreads || [],
+    image_overview: data.imageOverview || null,
+    qna_summary: data.conversationSummary || null,
     quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "" }
   }, { onConflict: 'project_id, slide_number' });
   if (!error) {
     await touchUpdate(id);
   } else {
     console.error("Slide data save error:", error);
+  }
+}
+
+/**
+ * AI 로그 저장 함수들 (Composite Key 기반 Upsert)
+ */
+
+export async function logGlobalAi(projectId: string, request: any, response: any) {
+  try {
+    await supabase.from('ai_logs_global').upsert({
+      project_id: projectId,
+      request,
+      response,
+      created_at: new Date().toISOString()
+    });
+  } catch (e) {
+    console.error("Global AI log failed:", e);
+  }
+}
+
+export async function logDetailAi(projectId: string, slideNo: number, request: any, response: any) {
+  try {
+    await supabase.from('ai_logs_slide_detail').upsert({
+      project_id: projectId,
+      slide_no: slideNo,
+      request,
+      response,
+      created_at: new Date().toISOString()
+    });
+  } catch (e) {
+    console.error("Detail AI log failed:", e);
+  }
+}
+
+export async function logQnaAi(projectId: string, slideNo: number, talkNo: number, request: any, response: any) {
+  try {
+    await supabase.from('ai_logs_qna').upsert({
+      project_id: projectId,
+      slide_no: slideNo,
+      talk_no: talkNo,
+      request,
+      response,
+      created_at: new Date().toISOString()
+    });
+  } catch (e) {
+    console.error("QnA AI log failed:", e);
   }
 }
 

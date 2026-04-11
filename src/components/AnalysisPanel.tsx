@@ -5,9 +5,10 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { apiManager } from '@/services/apiQueue';
+import { logQnaAi } from '@/actions/projectActions';
 
 export default function AnalysisPanel() {
-    const { currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData } = useSlideStore();
+    const { currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData, pdfDoc, activeProjectId } = useSlideStore();
     const [activeTab, setActiveTab] = useState<'summary'|'transcript'|'ai'|'quiz'>('summary');
     // AI Thread & UI States
     const [overviewExpanded, setOverviewExpanded] = useState(false);
@@ -217,6 +218,79 @@ ${wrongSummary}
         setQuizPromptInput('');
     };
 
+    /**
+     * Step 2: 이미지 기반 상세 분석 (Vision) 구현
+     */
+    const handleImageAnalysis = async () => {
+        if (currentData.isAnalyzingImage || !pdfDoc) return;
+
+        const password = prompt("🔒 이미지 상세 분석을 위해 비밀번호를 입력해주세요:");
+        if (password !== "1134") {
+            alert("❌ 비밀번호가 틀렸습니다.");
+            return;
+        }
+
+        updateSlideData(currentSlideIndex, { 
+            isAnalyzingImage: true,
+            askStatus: '슬라이드 이미지 캡처 중...' 
+        });
+
+        try {
+            // 1. PDF 페이지를 고해상도 이미지(Base64)로 변환
+            const page = await pdfDoc.getPage(currentSlideIndex);
+            const viewport = page.getViewport({ scale: 2.0 }); // 고해상도 2배 확대
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+            
+            await page.render({ canvasContext: ctx!, viewport }).promise;
+            const base64Image = canvas.toDataURL('image/jpeg', 0.8);
+
+            updateSlideData(currentSlideIndex, { askStatus: '시각적 정보 분석 중 (Gemini Vision)...' });
+
+            // 2. Vision API 호출
+            const visionPrompt = `이 슬라이드 이미지를 분석하여 텍스트만으로는 알 수 없는 시각적 핵심 정보를 추출하십시오. 
+도표, 그래프의 수치나 트렌드, 그림의 의미, 그리고 슬라이드 전체의 레이아웃 의도를 포함하여 3~5문장으로 요약하십시오. 
+이 요약은 나중에 Q&A에서 맥락으로 사용될 것이므로 매우 구체적으로 작성하십시오.`;
+
+            const response = await fetch('/api/generate/vision', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    prompt: visionPrompt, 
+                    image: base64Image,
+                    customKey: useSlideStore.getState().apiKey
+                })
+            });
+
+            if (!response.ok) throw new Error("Vision 분석 API 호출 실패");
+
+            const data = await response.json();
+            const visionSummary = data.text;
+
+            // 3. 결과 저장 및 로그 기록
+            updateSlideData(currentSlideIndex, { 
+                imageOverview: visionSummary,
+                isAnalyzingImage: false,
+                askStatus: ''
+            });
+
+            // 로그 기록 (상세 분석 로그 활용)
+            if (activeProjectId) {
+                const { logDetailAi } = await import('@/actions/projectActions');
+                logDetailAi(activeProjectId, currentSlideIndex, { type: 'vision_request', prompt: visionPrompt }, { type: 'vision_response', overview: visionSummary });
+            }
+
+            alert("✅ 이미지 분석이 완료되었습니다. 이제 Q&A에서 이 정보를 활용할 수 있습니다.");
+
+        } catch (error: any) {
+            console.error("이미지 분석 실패:", error);
+            alert(`⚠️ 분석 실패: ${error.message}`);
+            updateSlideData(currentSlideIndex, { isAnalyzingImage: false, askStatus: '' });
+        }
+    };
+
     const handleSendQuestion = async () => {
         if (!newQuestion.trim() || currentData.isAsking) return;
 
@@ -244,25 +318,28 @@ ${wrongSummary}
             updateSlideData(slideIndex, { askStatus: '슬라이드 및 강의 대본 대조 중...' });
             
             // 0. 대화 히스토리 구성 (현재 질문 제외 이전 내역만)
-            const history = (currentData.aiThreads || [])
-                .filter((t: any) => !t.isPending) // 생성 중인 항목 제외
-                .slice(-5) // 토큰 최적화: 최근 5개 대화만 유지
-                .map((t: any) => `User: ${t.question}\nAI: ${t.answer}`)
-                .join('\n\n');
+            // 0. 대화 컨텍스트 구성 (요약본 우선 사용)
+            // 요약이 있으면 요약을 보내고, 없으면 마지막 5개 대화 히스토리를 보냄
+            const historyContext = currentData.conversationSummary 
+                ? `[이전 대화 요약]\n${currentData.conversationSummary}`
+                : (currentData.aiThreads || [])
+                    .filter((t: any) => !t.isPending)
+                    .slice(-5)
+                    .map((t: any) => `User: ${t.question}\nAI: ${t.answer}`)
+                    .join('\n\n');
 
-            // 1. AI에게 슬라이드 맥락 제공
+            // 1. AI에게 슬라이드 맥락 제공 (이미지 분석 결과 포함)
             const contextPrompt = `
 당신은 강의 자료와 교수님의 강의록을 완벽히 숙지한 AI 비서입니다.
 사용자의 질문에 대해 현재 슬라이드 내용과 강의록의 맥락을 결합하여 성실히 답변하십시오.
 
-[슬라이드 ${slideIndex} 요약]
-${currentData.summary}
+[슬라이드 ${slideIndex} 분석 자료]
+- 텍스트 요약: ${currentData.summary}
+${currentData.imageOverview ? `- 시각적 분석 요약: ${currentData.imageOverview}` : ''}
 
 ${currentData.relation ? `[슬라이드 간 관계 및 맥락]\n${currentData.relation}\n` : ''}
-
 ${currentData.transcript ? `[교수 강의 보완 설명]\n${currentData.transcript}` : ''}
-
-${history ? `[이전 대화 맥략]\n${history}\n` : ''}
+${historyContext ? `\n[대화 맥락]\n${historyContext}\n` : ''}
 
 [사용자 질문]
 ${question}
@@ -271,22 +348,39 @@ ${question}
 1. 강의록에 교수님이 강조한 내용이 있다면 이를 우선적으로 반영하십시오.
 2. 수식이 필요한 경우 LaTeX 형식을 사용하십시오.
 3. 친절하고 전문적인 한국어로 답변하십시오.
+4. **중요**: 답변의 마지막에 반드시 "[SUMMARY: 현재까지의 대화 내용을 전체적으로 반영하여 1~2문장으로 요약]" 태그를 포함하십시오. 이 요약은 다음 질문의 맥락으로 사용됩니다.
 `;
 
             updateSlideData(slideIndex, { askStatus: '교수님의 의도를 분석하여 답변 작성 중...' });
             
-            // 2. 스트리밍 답변 시작
-            await apiManager.stream(contextPrompt, (fullText) => {
-                // 실시간 스토어 업데이트 (청크 단위)
+            let accumulatedText = '';
+            const fullAnswerWithSummary = await apiManager.stream(contextPrompt, (fullText) => {
+                accumulatedText = fullText;
+                // SUMMARY 태그를 제외한 텍스트만 UI에 표시
+                const displayAnswer = fullText.split('[SUMMARY:')[0].trim();
+                
                 const currentThreads = useSlideStore.getState().slidesData[slideIndex]?.aiThreads || [];
                 const updatedThreads = currentThreads.map((t: any) => 
-                    t.id === tempId ? { ...t, answer: fullText, isPending: false } : t
+                    t.id === tempId ? { ...t, answer: displayAnswer, isPending: false } : t
                 );
                 updateSlideData(slideIndex, { 
                     aiThreads: updatedThreads,
                     askStatus: 'AI가 답변을 작성하고 있습니다...'
                 });
             });
+
+            // 3. SUMMARY 태그 파싱 및 저장 (Step 3: QnA 요약 최적화)
+            const summaryMatch = accumulatedText.match(/\[SUMMARY:\s*(.*?)\s*\]/);
+            if (summaryMatch && summaryMatch[1]) {
+                const updatedSummary = summaryMatch[1].trim();
+                updateSlideData(slideIndex, { conversationSummary: updatedSummary });
+            }
+
+            // QnA 로그 저장 (필요 시 SUMMARY 포함 전문 저장)
+            if (useSlideStore.getState().activeProjectId) {
+                const talkNo = (useSlideStore.getState().slidesData[slideIndex]?.aiThreads || []).length;
+                logQnaAi(useSlideStore.getState().activeProjectId!, slideIndex, talkNo, contextPrompt, fullAnswerWithSummary);
+            }
 
         } catch (error: any) {
             console.error("AI 질문 실패:", error);
@@ -438,6 +532,55 @@ ${question}
                                     placeholder="이 슬라이드에 대한 개인적인 학습 메모를 작성하세요... (자동 저장됩니다)"
                                     className="w-full min-h-[150px] p-4 rounded-xl border border-slate-200 bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all resize-y text-sm text-slate-700 shadow-sm leading-relaxed"
                                 />
+
+                                {/* Step 2: 이미지 분석 결과 및 버튼 */}
+                                <div className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl relative overflow-hidden">
+                                    <div className="flex justify-between items-center mb-3">
+                                        <h5 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center">
+                                            <i className="fa-solid fa-eye mr-2"></i> 시각적 분석 데이터 (Vision)
+                                        </h5>
+                                        {!currentData.imageOverview && (
+                                            <button 
+                                                onClick={handleImageAnalysis}
+                                                disabled={currentData.isAnalyzingImage}
+                                                className="text-[10px] bg-indigo-600 text-white px-3 py-1.5 rounded-lg font-bold shadow-sm hover:bg-indigo-700 transition-colors flex items-center disabled:opacity-50"
+                                            >
+                                                {currentData.isAnalyzingImage ? (
+                                                    <i className="fa-solid fa-spinner fa-spin mr-1"></i>
+                                                ) : (
+                                                    <i className="fa-solid fa-wand-magic-sparkles mr-1"></i>
+                                                )}
+                                                이미지 상세 분석 요청
+                                            </button>
+                                        )}
+                                    </div>
+                                    
+                                    {currentData.imageOverview ? (
+                                        <div className="text-[13px] text-slate-600 leading-relaxed font-medium">
+                                            {currentData.imageOverview}
+                                            <button 
+                                                onClick={() => { if(confirm("재분석 하시겠습니까?")) handleImageAnalysis(); }}
+                                                className="block mt-2 text-[10px] text-indigo-500 font-bold hover:underline"
+                                            >
+                                                이미지 다시 분석하기
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <p className="text-[12px] text-slate-400 italic">
+                                            표, 그래프 등 시각적 요소가 많은 슬라이드인가요? <br/>
+                                            Gemini Vision을 사용하여 이미지를 정밀 분석해보세요.
+                                        </p>
+                                    )}
+                                    
+                                    {currentData.isAnalyzingImage && (
+                                        <div className="absolute inset-0 bg-white/80 flex items-center justify-center backdrop-blur-[1px] animate-in fade-in">
+                                            <div className="flex flex-col items-center">
+                                                <div style={{ border: '2px solid #e2e8f0', borderTop: '2px solid #6366f1', borderRadius: '50%', width: '18px', height: '18px', animation: 'spin 1s linear infinite' }}></div>
+                                                <p className="text-[10px] text-indigo-600 font-bold mt-2">{currentData.askStatus}</p>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         </div>
                     </div>

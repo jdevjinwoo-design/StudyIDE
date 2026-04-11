@@ -35,6 +35,9 @@ export interface SlideData {
   isAsking?: boolean;    // 슬라이드별 질문 중 상태
   askStatus?: string;    // 슬라이드별 진행 상태 메시지
   memo?: string;         // 사용자 메모
+  imageOverview?: string; // 시각적(이미지) 분석 결과 요약
+  conversationSummary?: string; // QnA 대화 요약 컨텍스트
+  isAnalyzingImage?: boolean;  // 이미지 분석 진행 중 여부
 }
 
 export interface SlideText {

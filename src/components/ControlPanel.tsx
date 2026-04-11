@@ -1,7 +1,7 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
-import { uploadProjectTranscript } from '@/actions/projectActions';
+import { uploadProjectTranscript, logGlobalAi, logDetailAi } from '@/actions/projectActions';
 import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
 import { useState } from 'react';
@@ -134,9 +134,15 @@ export default function ControlPanel() {
 }
 \n[문서 전체 텍스트]\n${allText}`;
 
-                let phase1Res = await apiManager.enqueue(phase1Prompt);
+                const phase1Res = await apiManager.enqueue(phase1Prompt);
                 const cleanJsonStr = extractSafeJSON(phase1Res);
                 const parsedPhase1 = JSON.parse(cleanJsonStr);
+
+                // Phase 1 로그 저장 (pjid, req, res)
+                if (activeProjectId) {
+                    logGlobalAi(activeProjectId, phase1Prompt, parsedPhase1);
+                }
+
                 globalContext = parsedPhase1.globalContext;
                 const chapters = parsedPhase1.chapters || [];
                 chapterMapStr = JSON.stringify(chapters, null, 2);
@@ -209,6 +215,12 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 try {
                     const cleanJson = extractSafeJSON(res);
                     const slideData = JSON.parse(cleanJson);
+
+                    // Phase 2 로그 저장 (pjid, slideNo, req, res)
+                    if (activeProjectId) {
+                        logDetailAi(activeProjectId, slideObj.page, phase2Prompt, slideData);
+                    }
+
                     updateSlideData(slideData.page, {
                         status: 'analyzed',
                         summary: slideData.summary,

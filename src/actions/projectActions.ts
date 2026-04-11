@@ -138,6 +138,7 @@ export async function saveSlideData(id: string, page: number, data: any) {
       finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
   }
   const { error } = await supabase.from('slides').upsert({
+    project_id: id,
     slide_number: page,
     summary: finalSummary,
     ai_threads: data.aiThreads || [],
@@ -158,7 +159,7 @@ export async function saveSlideData(id: string, page: number, data: any) {
 
 export async function logGlobalAi(projectId: string, request: any, response: any, inputTokens?: number, outputTokens?: number) {
   try {
-    await supabase.from('ai_logs_global').upsert({
+    const { error } = await supabase.from('ai_logs_global').upsert({
       project_id: projectId,
       request,
       response,
@@ -166,14 +167,18 @@ export async function logGlobalAi(projectId: string, request: any, response: any
       output_tokens: outputTokens,
       created_at: new Date().toISOString()
     });
-  } catch (e) {
+    if (error) {
+        console.error("Global Log Error:", error);
+        window.alert("Global Log DB Error: " + error.message);
+    }
+  } catch (e: any) {
     console.error("Global AI log failed:", e);
+    window.alert("Global Log Exception: " + e.message);
   }
 }
 
 export async function logDetailAi(projectId: string, slideNo: number, request: any, response: any, inputTokens?: number, outputTokens?: number) {
   try {
-    // request가 객체인 경우에만 이미지 데이터 생략 처리를 수행 (Vision 분석 등)
     let cleanRequest = request;
     if (typeof request === 'object' && request !== null) {
       cleanRequest = { ...request };
@@ -192,15 +197,17 @@ export async function logDetailAi(projectId: string, slideNo: number, request: a
 
     if (error) {
       console.error("Detail AI log Supabase Error:", error.message, error.details);
+      window.alert("Detail Log DB Error: " + error.message);
     }
-  } catch (e) {
+  } catch (e: any) {
     console.error("Detail AI log Exception:", e);
+    window.alert("Detail Log Exception: " + e.message);
   }
 }
 
 export async function logQnaAi(projectId: string, slideNo: number, talkNo: number, request: any, response: any, inputTokens?: number, outputTokens?: number) {
   try {
-    await supabase.from('ai_logs_qna').upsert({
+    const { error } = await supabase.from('ai_logs_qna').upsert({
       project_id: projectId,
       slide_no: slideNo,
       talk_no: talkNo,
@@ -210,8 +217,13 @@ export async function logQnaAi(projectId: string, slideNo: number, talkNo: numbe
       output_tokens: outputTokens,
       created_at: new Date().toISOString()
     });
-  } catch (e) {
-    console.error("QnA AI log failed:", e);
+    if (error) {
+        console.error("QnA Log Error:", error);
+        window.alert("QnA Log DB Error: " + error.message);
+    }
+  } catch (e: any) {
+    console.error("Qna AI log failed:", e);
+    window.alert("QnA Log Exception: " + e.message);
   }
 }
 

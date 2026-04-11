@@ -142,7 +142,7 @@ export default function ControlPanel() {
                 // Phase 1 로그 저장 (pjid, req, res, inTokens, outTokens)
                 if (activeProjectId) {
                     const usage = phase1Result.usage;
-                    logGlobalAi(
+                    await logGlobalAi(
                         activeProjectId, 
                         phase1Prompt, 
                         parsedPhase1, 
@@ -196,7 +196,10 @@ ${chapterMapStr}
    - 반대로 "참고만 하라"거나 가볍게 언급한 부분은 비중을 낮춰 실질적인 학습 우선순위를 제시하십시오.
 3. **추가 개념 설명 (명확한 구분)**:
    - 슬라이드(PPT)에는 언급되지 않았으나, 강의록을 통해 파악된 이해에 필수적인 개념적 배경이나 보완 지식이 있다면, 반드시 상세 분석 하단에 **"### 📚 추가 개념 설명"** 이라는 제목을 명시하고 그 아래에 상세히 서술하십시오.
-4. Logical Reasoning & Principle: 이 개념이 왜 중요한지, 기저 원리가 무엇인지, 그리고 "목차 지도" 상에서 앞뒤 챕터와 어떤 논리적 연결고리를 갖는지 설명하십시오.
+4. **연습문제 풀이 (조건부 수행)**:
+   - 슬라이드 내에 **실제 연습문제나 예제**가 포함되어 있는 경우, 단계별로 상세한 풀이 과정을 제공하십시오.
+   - 단, 슬라이드에 명시적인 연습문제가 **확인되지 않는다면 절대 임의로 풀이를 생성하거나 지어내지 마십시오.**
+5. Logical Reasoning & Principle: 이 개념이 왜 중요한지, 기저 원리가 무엇인지, 그리고 "목차 지도" 상에서 앞뒤 챕터와 어떤 논리적 연결고리를 갖는지 설명하십시오.
 
 ${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 참고용 텍스트]\n${prevSlide.text}\n` : ''}
 [현재 타겟 슬라이드 ${slideObj.page} 텍스트]
@@ -227,7 +230,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     // Phase 2 로그 저장 (pjid, slideNo, req, res, inTokens, outTokens)
                     if (activeProjectId) {
                         const usage = result.usage;
-                        logDetailAi(
+                        await logDetailAi(
                             activeProjectId, 
                             slideObj.page, 
                             phase2Prompt, 

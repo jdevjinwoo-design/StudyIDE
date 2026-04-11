@@ -29,6 +29,7 @@ export default function AnalysisPanel() {
     const [quizMode, setQuizMode] = useState<'solve'|'report'>('solve');
     const [weaknessReport, setWeaknessReport] = useState('');
     const [isAnalyzingWeakness, setIsAnalyzingWeakness] = useState(false);
+    const [visionUserRequest, setVisionUserRequest] = useState('');
 
     // Auto-scroll effect
     useEffect(() => {
@@ -255,6 +256,11 @@ ${wrongSummary}
             // 2. Vision API 호출
             const visionPrompt = `이 슬라이드 이미지를 분석하여 텍스트만으로는 알 수 없는 시각적 핵심 정보를 추출하십시오. 
 도표, 그래프의 수치나 트렌드, 그림의 의미, 그리고 슬라이드 전체의 레이아웃 의도를 포함하여 3~5문장으로 요약하십시오. 
+
+[사용자 특별 요청 사항]:
+${visionUserRequest || "전체적인 시각적 맥락을 상세히 분석해줘."}
+
+또한, 슬라이드 내에 **실제 연습문제나 예제**가 포함되어 있다면 상세한 풀이 과정을 포함하십시오. (단, 문제가 보이지 않는다면 절대 풀이를 지어내지 마십시오.)
 이 요약은 나중에 Q&A에서 맥락으로 사용될 것이므로 매우 구체적으로 작성하십시오.`;
 
             const response = await fetch('/api/generate/vision', {
@@ -283,7 +289,7 @@ ${wrongSummary}
             // 로그 기록 (상세 분석 로그 활용)
             if (activeProjectId) {
                 const { logDetailAi } = await import('@/actions/projectActions');
-                logDetailAi(
+                await logDetailAi(
                     activeProjectId, 
                     currentSlideIndex, 
                     { type: 'vision_request', prompt: visionPrompt, image: base64Image }, 
@@ -390,7 +396,7 @@ ${question}
             // QnA 로그 저장 (필요 시 SUMMARY 포함 전문 저장)
             if (useSlideStore.getState().activeProjectId) {
                 const talkNo = (useSlideStore.getState().slidesData[slideIndex]?.aiThreads || []).length;
-                logQnaAi(useSlideStore.getState().activeProjectId!, slideIndex, talkNo, contextPrompt, fullAnswerWithSummary);
+                await logQnaAi(useSlideStore.getState().activeProjectId!, slideIndex, talkNo, contextPrompt, fullAnswerWithSummary);
             }
 
         } catch (error: any) {

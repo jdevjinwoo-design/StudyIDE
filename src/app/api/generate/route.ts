@@ -7,7 +7,7 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
     try {
         const body = await req.json();
-        const { prompt, customKey, imageBase64 } = body;
+        const { prompt, customKey, imageBase64, cacheName } = body;
         
         // Use provided custom key from control panel, otherwise fallback to local ENV.
         const apiKey = customKey || process.env.GEMINI_API_KEY;
@@ -17,7 +17,10 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "API Key is missing. Apply via ENV or Settings." }, { status: 400 });
         }
 
-        const url = `${API_BASE_URL}/${AI_MODELS.ANALYSIS}:generateContent?key=${apiKey}`;
+        // Context caching is currently supported mainly in gemini-1.5-flash-001 and gemini-1.5-pro-001.
+        // We will default to the standard ANALYSIS model, but if cacheName is present, we must use the model the cache was created with.
+        const modelToUse = cacheName ? "gemini-1.5-flash-001" : AI_MODELS.ANALYSIS;
+        const url = `${API_BASE_URL}/${modelToUse}:generateContent?key=${apiKey}`;
         
         const parts: any[] = [];
         if (imageBase64) {
@@ -30,7 +33,10 @@ export async function POST(req: Request) {
         }
         parts.push({ text: prompt });
 
-        const payload = { contents: [{ parts }] };
+        const payload: any = { contents: [{ parts }] };
+        if (cacheName) {
+            payload.cachedContent = cacheName;
+        }
 
         const response = await fetch(url, {
             method: 'POST',

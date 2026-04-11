@@ -176,6 +176,27 @@ export default function ControlPanel() {
 
             logger.info(`Phase 2 시작 모드: ${isTier1() ? "비동기 병렬 (Burst)" : "순차 대기열 (Sequential)"}`);
 
+            let sharedCacheName: string | undefined = undefined;
+            if (currentMode === 'deep') {
+                try {
+                    const sharedContextText = `[거시적 문맥 (목차 지도)]\n전체 요약: ${globalContext}\n전체 목차 흐름도(Chapter Map):\n${chapterMapStr}`;
+                    const cacheRes = await fetch('/api/cache', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ text: sharedContextText, customKey: apiKey })
+                    });
+                    const cacheData = await cacheRes.json();
+                    if (cacheData.cached && cacheData.cacheName) {
+                        sharedCacheName = cacheData.cacheName;
+                        logger.info(`Context Caching 적용 완료 (Token: ${cacheData.tokenCount})`);
+                    } else {
+                        logger.info(`Context Caching 스킵: ${cacheData.reason}`);
+                    }
+                } catch (err) {
+                    logger.error("Context Caching 초기화 실패, 일반 모드로 진행합니다.");
+                }
+            }
+
             const processSingleSlide = async (slideObj: any) => {
                 const currentIndex = pagesText.findIndex(p => p.page === slideObj.page);
                 const prevSlide = currentIndex > 0 ? pagesText[currentIndex - 1] : null;
@@ -192,22 +213,23 @@ export default function ControlPanel() {
                     }
                     phase2Prompt = `당신은 핵심만 간결하게 짚어주는 학습 요약기입니다.
 첨부된 슬라이드 이미지를 분석하고 핵심 내용을 추출하십시오.
+단, 이미지 내에 질문이나 연습문제가 포함되어 있다면 반드시 그에 대한 명확한 답변이나 풀이 과정을 요약에 포함시키십시오.
 
 [응답 규격 - CRITICAL]
 오직 아래의 단일 JSON 객체 구조만 반환하십시오.
 {
 "page": ${slideObj.page},
-"summary": "마크다운 형식을 포함한 슬라이드 핵심 요약 (10문장 내외)",
+"summary": "마크다운 형식을 포함한 슬라이드 핵심 요약 및 문제 풀이 (10문장 내외)",
 "relation": "핵심 개념 키워드 나열"
 }`;
                 } else {
+                    const contextPart = sharedCacheName 
+                        ? "" 
+                        : `[거시적 문맥 (목차 지도)]\n전체 요약: ${globalContext}\n전체 목차 흐름도(Chapter Map):\n${chapterMapStr}\n`;
+
                     phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하고 교수님의 강의 의도를 분석하는 학습 보조 엔진입니다. 
 
-[거시적 문맥 (목차 지도)]
-전체 요약: ${globalContext}
-전체 목차 흐름도(Chapter Map):
-${chapterMapStr}
-
+${contextPart}
  위 거시적 문맥(목차 지도)을 바탕으로, 다음 [${slideObj.page}번] 슬라이드가 목차 상 어디에 위치하는지 파악하며 단 1장에 대해서만 심층 분석을 수행하세요.
 
 [분석 및 서술 가이드라인]
@@ -242,9 +264,9 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
 
                 let result;
                 if (isTier1()) {
-                    result = await apiManager.executeDirect(phase2Prompt, imageBase64);
+                    result = await apiManager.executeDirect(phase2Prompt, imageBase64, sharedCacheName);
                 } else {
-                    result = await apiManager.enqueue(phase2Prompt, imageBase64);
+                    result = await apiManager.enqueue(phase2Prompt, imageBase64, sharedCacheName);
                 }
 
                 try {

@@ -583,10 +583,18 @@ ${question}
                                             </button>
                                         </div>
                                     ) : (
-                                        <p className="text-[12px] text-slate-400 italic">
-                                            표, 그래프 등 시각적 요소가 많은 슬라이드인가요? <br/>
-                                            Gemini Vision을 사용하여 이미지를 정밀 분석해보세요.
-                                        </p>
+                                        <div className="space-y-3">
+                                            <p className="text-[12px] text-slate-400 italic leading-snug">
+                                                표, 그래프 등 시각적 요소가 많은 슬라이드인가요? <br/>
+                                                Gemini Vision으로 이미지에 대해 궁금한 점을 직접 물어보세요.
+                                            </p>
+                                            <textarea
+                                                value={visionUserRequest}
+                                                onChange={(e) => setVisionUserRequest(e.target.value)}
+                                                placeholder="예: 이 차트의 추세를 분석해줘 / 이 그림의 상징이 뭐야?"
+                                                className="w-full p-3 bg-white border border-slate-200 rounded-lg text-xs min-h-[60px] focus:ring-2 focus:ring-indigo-100 outline-none transition-all resize-none shadow-sm"
+                                            />
+                                        </div>
                                     )}
                                     
                                     {currentData.isAnalyzingImage && (

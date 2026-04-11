@@ -135,7 +135,7 @@ export async function saveGlobalOverview(id: string, overview: string, chapterMa
 export async function saveSlideData(id: string, page: number, data: any) {
   let finalSummary = data.summary || '';
   if (data.relation && !finalSummary.includes('> **맥락 및 관계:**')) {
-      finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
+    finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
   }
   const { error } = await supabase.from('slides').upsert({
     project_id: id,
@@ -168,8 +168,8 @@ export async function logGlobalAi(projectId: string, request: any, response: any
       created_at: new Date().toISOString()
     });
     if (error) {
-        console.error("Global Log Error:", error);
-        window.alert("Global Log DB Error: " + error.message);
+      console.error("Global Log Error:", error);
+      window.alert("Global Log DB Error: " + error.message);
     }
   } catch (e: any) {
     console.error("Global AI log failed:", e);
@@ -218,8 +218,8 @@ export async function logQnaAi(projectId: string, slideNo: number, talkNo: numbe
       created_at: new Date().toISOString()
     });
     if (error) {
-        console.error("QnA Log Error:", error);
-        window.alert("QnA Log DB Error: " + error.message);
+      console.error("QnA Log Error:", error);
+      window.alert("QnA Log DB Error: " + error.message);
     }
   } catch (e: any) {
     console.error("Qna AI log failed:", e);

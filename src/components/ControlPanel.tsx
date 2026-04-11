@@ -369,7 +369,7 @@ ${slideFullData}`;
                 res = await apiManager.enqueue(mappingPrompt);
             }
 
-            const cleanJsonStr = extractSafeJSON(res);
+            const cleanJsonStr = extractSafeJSON(res.text);
             const parsed = JSON.parse(cleanJsonStr);
             const mappings = parsed.mappings || {};
 

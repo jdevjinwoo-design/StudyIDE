@@ -244,7 +244,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     });
                     logger.success(`[Slide ${slideData.page}] 분석 완료`);
                 } catch (e: any) {
-                    logger.error(`[Slide ${slideObj.page}] 파싱 실패`, res);
+                    logger.error(`[Slide ${slideObj.page}] 파싱 실패`, result.text);
                 }
             };
 

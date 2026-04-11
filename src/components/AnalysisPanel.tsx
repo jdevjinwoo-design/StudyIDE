@@ -95,7 +95,9 @@ answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
             setQuizGenStatus('AI가 문제를 생성하고 있습니다...');
             addLog('info', `슬라이드 ${currentSlideIndex}에 대한 퀴즈 생성 시작`, { prompt: userReq });
 
-            const res = await apiManager.enqueue(quizPrompt);
+            const quizResult = await apiManager.enqueue(quizPrompt);
+            const res = quizResult.text;
+
             addLog('success', 'AI 응답 수신 완료. 파싱을 시도합니다.', { raw: res.substring(0, 100) + '...' });
 
             // JSON 파싱 고도화
@@ -187,7 +189,8 @@ ${wrongSummary}
 2. 해당 취약점을 보완하기 위한 구체적인 학습 전략을 마크다운으로 서술하십시오.
 3. 친절한 한국어로 작성하십시오.`;
 
-            const report = await apiManager.enqueue(analysisPrompt);
+            const analysisResult = await apiManager.enqueue(analysisPrompt);
+            const report = analysisResult.text;
             setWeaknessReport(report);
 
             // 결과 저장

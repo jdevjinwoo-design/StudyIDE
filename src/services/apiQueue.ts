@@ -4,6 +4,15 @@ const CONFIG = {
     IS_TIER_1: true // Set to true to bypass the 4.5s queue delay and do async burst
 };
 
+export interface AiResponse {
+    text: string;
+    usage?: {
+        promptTokenCount: number;
+        candidatesTokenCount: number;
+        totalTokenCount: number;
+    };
+}
+
 class ApiQueueManager {
     private queue: any[] = [];
     private runningCount = 0;
@@ -13,10 +22,7 @@ class ApiQueueManager {
     private totalInputTokens = 0;
     private totalOutputTokens = 0;
 
-    /**
-     * 상세 분석 전용 대기열 (상태에 따라 간격 및 병렬 수 조정)
-     */
-    async enqueue(prompt: string): Promise<string> {
+    async enqueue(prompt: string): Promise<AiResponse> {
         return new Promise((resolve, reject) => {
             this.queue.push({ prompt, resolve, reject });
             this.processQueue();
@@ -115,11 +121,11 @@ class ApiQueueManager {
         }
     }
 
-    async executeDirect(prompt: string): Promise<string> {
+    async executeDirect(prompt: string): Promise<AiResponse> {
         return await this.executeFetch(prompt);
     }
 
-    private async executeFetch(prompt: string): Promise<string> {
+    private async executeFetch(prompt: string): Promise<AiResponse> {
         const customKey = useSlideStore.getState().apiKey;
 
         const controller = new AbortController();

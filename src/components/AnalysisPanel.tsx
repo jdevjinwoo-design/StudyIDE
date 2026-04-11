@@ -6,9 +6,13 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { apiManager } from '@/services/apiQueue';
 import { logQnaAi } from '@/actions/projectActions';
+import { extractSafeJSON } from '@/utils/jsonExtractor';
 
 export default function AnalysisPanel() {
-    const { currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData, pdfDoc, activeProjectId } = useSlideStore();
+    const { 
+        currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData, 
+        pdfDoc, activeProjectId, pagesText 
+    } = useSlideStore();
     const [activeTab, setActiveTab] = useState<'summary'|'transcript'|'ai'|'quiz'>('summary');
     // AI Thread & UI States
     const [overviewExpanded, setOverviewExpanded] = useState(false);
@@ -253,14 +257,49 @@ ${wrongSummary}
 
             updateSlideData(currentSlideIndex, { askStatus: '시각적 정보 분석 중 (Gemini Vision)...' });
 
-            // 2. Vision API 호출
-            const basePrompt = `이 슬라이드 이미지를 분석하여 텍스트만으로는 알 수 없는 시각적 핵심 정보를 추출하십시오. 
-도표, 그래프의 수치나 트렌드, 그림의 의미, 그리고 슬라이드 전체의 레이아웃 의도를 포함하여 3~5문장으로 요약하십시오. 
-또한, 슬라이드 내에 **실제 연습문제나 예제**가 포함되어 있다면 상세한 풀이 과정을 포함하십시오. (단, 문제가 보이지 않는다면 절대 풀이를 지어내지 마십시오.)
-이 요약은 나중에 Q&A에서 맥락으로 사용될 것이므로 매우 구체적으로 작성하십시오.`;
+            // 2. 통합 심층 분석 프롬프트 생성 (Phase 2 로직 이식 + Vision + Custom)
+            const currentIndex = pagesText.findIndex(p => p.page === currentSlideIndex);
+            const prevSlide = currentIndex > 0 ? pagesText[currentIndex - 1] : null;
+            const nextSlide = currentIndex < pagesText.length - 1 ? pagesText[currentIndex + 1] : null;
+            const slideTranscript = currentData.transcript || '';
+            const globalContext = globalMetadata.overview || '데이터 없음';
+            const chapterMapStr = globalMetadata.chapterMap || '[]';
+
+            const basePrompt = `당신은 이미지 정보와 학술적 맥락을 결합하여 지식을 해부하는 '시각적 지식 분석 엔진'입니다. 
+
+[거시적 문맥 (목차 지도)]
+전체 요약: ${globalContext}
+전체 목차 흐름도(Chapter Map):
+${chapterMapStr}
+
+현재 분석 중인 [${currentSlideIndex}번] 슬라이드는 위 목차 지도 상의 위치와 아래의 시각 정보를 결합하여 심층 분석되어야 합니다.
+
+[분석 및 서술 가이드라인]
+1. **시각 정보와 텍스트의 결합**: 슬라이드 이미지 내의 도표, 그래프, 그림의 의미를 텍스트 내용과 연결하여 그 기저 원리(First Principles)를 설명하십시오.
+2. **교수 강조점 및 뉘앙스 분석**: 
+   - 강의록([핵심 분석 소스])이 있다면, 교수님이 왜 이 시각 자료를 사용했는지, 어느 부분을 중요하게 언급했는지 파악하여 서술하십시오.
+3. **추가 개념 설명**: 슬라이드와 대본에 없더라도 이해에 필수적인 배경 지식이 있다면 "### 📚 추가 개념 설명" 섹션을 하단에 추가하십시오.
+4. **연습문제 풀이**: 슬라이드 내에 실제 연습문제나 예제가 시각적으로 확인된다면 상세한 풀이 과정을 제공하십시오. (없다면 절대 지어내지 마십시오.)
+5. Logical Reasoning: 이 슬라이드가 전후 맥락(Slide ${prevSlide?.page || '없음'} -> ${currentSlideIndex} -> ${nextSlide?.page || '없음'})에서 어떤 논리적 연결고리를 갖는지 설명하십시오.
+
+[참고 문맥 데이터]
+${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 텍스트]\n${prevSlide.text}\n` : ''}
+[현재 슬라이드 ${currentSlideIndex} 텍스트]
+${pagesText[currentIndex]?.text || ''}
+${nextSlide ? `[다음 슬라이드 ${nextSlide.page} 텍스트]\n${nextSlide.text}\n` : ''}
+
+${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강의록]\n${slideTranscript}\n` : ''}
+
+[응답 규격 - CRITICAL]
+오직 아래의 단일 JSON 객체 구조만 반환하십시오. 마크다운 백틱 금지.
+{
+"page": ${currentSlideIndex},
+"summary": "이미지 분석 정보가 결합된 정교한 마크다운 형식의 심층 분석 텍스트",
+"relation": "학습 흐름 속에서 이 슬라이드의 위치와 인과관계"
+}`;
 
             const visionPrompt = visionRequest.trim() 
-                ? `사용자 특별 요청 사항: "${visionRequest}"\n\n위 요청 사항을 최우선적으로 반영하여 다음 분석을 수행하십시오.\n\n${basePrompt}`
+                ? `[사용자 특별 요청 사항: "${visionRequest}"]\n\n위 요청 사항을 분석의 최우선 순위로 삼아 다음 미션을 수행하십시오.\n\n${basePrompt}`
                 : basePrompt;
 
             const response = await fetch('/api/generate/vision', {
@@ -276,25 +315,28 @@ ${wrongSummary}
             if (!response.ok) throw new Error("Vision 분석 API 호출 실패");
 
             const data = await response.json();
-            const visionSummary = data.text;
+            const result = JSON.parse(extractSafeJSON(data.text));
+            const visionSummary = result.summary;
             const usage = data.usage;
 
-            // 3. 결과 저장 및 로그 기록
+            // 3. 결과 저장 (메인 summary 업데이트 및 상태 변경)
             updateSlideData(currentSlideIndex, { 
-                imageOverview: visionSummary,
+                summary: visionSummary,
+                relation: result.relation,
+                status: 'analyzed',
                 isAnalyzingImage: false,
                 askStatus: ''
             });
-            setVisionRequest(''); // 요청 완료 후 입력창 초기화
+            setVisionRequest(''); 
 
-            // 로그 기록 (상세 분석 로그 활용)
+            // 로그 기록 (상세 분석 로그 테이블에 저장)
             if (activeProjectId) {
                 const { logDetailAi } = await import('@/actions/projectActions');
                 await logDetailAi(
                     activeProjectId, 
                     currentSlideIndex, 
-                    { type: 'vision_request', prompt: visionPrompt, image: base64Image }, 
-                    { type: 'vision_response', overview: visionSummary },
+                    { type: 'vision_detailed_request', prompt: visionPrompt, image: base64Image }, 
+                    result,
                     usage?.promptTokenCount,
                     usage?.candidatesTokenCount
                 );

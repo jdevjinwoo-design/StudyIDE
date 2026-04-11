@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { AI_MODELS, API_BASE_URL } from '@/constants/aiModels';
 
 export const runtime = 'edge';
 export const maxDuration = 60;
@@ -14,7 +15,7 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "API Key is missing." }, { status: 400 });
         }
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${apiKey}`;
+        const url = `${API_BASE_URL}/${AI_MODELS.VISION}:generateContent?key=${apiKey}`;
         
         const payload = {
             contents: [{

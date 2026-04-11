@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { AI_MODELS, API_BASE_URL } from '@/constants/aiModels';
 
 export const runtime = 'edge';
 
@@ -15,7 +16,7 @@ export async function POST(req: Request) {
         }
 
         // 스트리밍 엔드포인트 사용
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:streamGenerateContent?key=${apiKey}`;
+        const url = `${API_BASE_URL}/${AI_MODELS.QNA}:streamGenerateContent?key=${apiKey}`;
         
         const response = await fetch(url, {
             method: 'POST',

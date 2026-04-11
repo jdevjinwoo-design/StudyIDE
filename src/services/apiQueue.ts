@@ -98,10 +98,14 @@ class ApiQueueManager {
             const decoder = new TextDecoder();
 
             while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
+                const result = await reader.read();
+                if (result.done) {
+                    // 스트림 종료 시 token usage 추출 시도 (Gemini는 스트림 끝에 usageMetadata를 보내기도 함)
+                    // 만약 route.ts에서 usageMetadata를 넘겨주도록 처리했다면 여기서 추출 가능합니다.
+                    break;
+                }
 
-                const chunk = decoder.decode(value, { stream: true });
+                const chunk = decoder.decode(result.value, { stream: true });
                 fullText += chunk;
                 onChunk(fullText);
             }
@@ -139,11 +143,13 @@ class ApiQueueManager {
             const data = await response.json();
 
             // 비용 로깅
+            let usage;
             if (data.usage) {
-                this.logCost(data.usage.promptTokenCount || 0, data.usage.candidatesTokenCount || 0);
+                usage = data.usage;
+                this.logCost(usage.promptTokenCount || 0, usage.candidatesTokenCount || 0);
             }
 
-            return data.text;
+            return { text: data.text, usage };
         } catch (err: any) {
             clearTimeout(timeoutId);
             if (err.name === 'AbortError') {
@@ -189,3 +195,4 @@ class ApiQueueManager {
 
 export const apiManager = new ApiQueueManager();
 export const isTier1 = () => CONFIG.IS_TIER_1;
+

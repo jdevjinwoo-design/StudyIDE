@@ -268,6 +268,7 @@ ${wrongSummary}
 
             const data = await response.json();
             const visionSummary = data.text;
+            const usage = data.usage;
 
             // 3. 결과 저장 및 로그 기록
             updateSlideData(currentSlideIndex, { 
@@ -279,7 +280,14 @@ ${wrongSummary}
             // 로그 기록 (상세 분석 로그 활용)
             if (activeProjectId) {
                 const { logDetailAi } = await import('@/actions/projectActions');
-                logDetailAi(activeProjectId, currentSlideIndex, { type: 'vision_request', prompt: visionPrompt }, { type: 'vision_response', overview: visionSummary });
+                logDetailAi(
+                    activeProjectId, 
+                    currentSlideIndex, 
+                    { type: 'vision_request', prompt: visionPrompt, image: base64Image }, 
+                    { type: 'vision_response', overview: visionSummary },
+                    usage?.promptTokenCount,
+                    usage?.candidatesTokenCount
+                );
             }
 
             alert("✅ 이미지 분석이 완료되었습니다. 이제 Q&A에서 이 정보를 활용할 수 있습니다.");

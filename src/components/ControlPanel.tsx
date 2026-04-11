@@ -134,13 +134,21 @@ export default function ControlPanel() {
 }
 \n[문서 전체 텍스트]\n${allText}`;
 
-                const phase1Res = await apiManager.enqueue(phase1Prompt);
+                const phase1Result = await apiManager.enqueue(phase1Prompt);
+                const phase1Res = phase1Result.text;
                 const cleanJsonStr = extractSafeJSON(phase1Res);
                 const parsedPhase1 = JSON.parse(cleanJsonStr);
 
-                // Phase 1 로그 저장 (pjid, req, res)
+                // Phase 1 로그 저장 (pjid, req, res, inTokens, outTokens)
                 if (activeProjectId) {
-                    logGlobalAi(activeProjectId, phase1Prompt, parsedPhase1);
+                    const usage = phase1Result.usage;
+                    logGlobalAi(
+                        activeProjectId, 
+                        phase1Prompt, 
+                        parsedPhase1, 
+                        usage?.promptTokenCount, 
+                        usage?.candidatesTokenCount
+                    );
                 }
 
                 globalContext = parsedPhase1.globalContext;
@@ -205,20 +213,28 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
 "relation": "학습 흐름(목차 지도) 속에서 이 슬라이드의 위치와 앞뒤 인과관계"
 }`;
 
-                let res;
+                let result;
                 if (isTier1()) {
-                    res = await apiManager.executeDirect(phase2Prompt);
+                    result = await apiManager.executeDirect(phase2Prompt);
                 } else {
-                    res = await apiManager.enqueue(phase2Prompt);
+                    result = await apiManager.enqueue(phase2Prompt);
                 }
 
                 try {
-                    const cleanJson = extractSafeJSON(res);
+                    const cleanJson = extractSafeJSON(result.text);
                     const slideData = JSON.parse(cleanJson);
 
-                    // Phase 2 로그 저장 (pjid, slideNo, req, res)
+                    // Phase 2 로그 저장 (pjid, slideNo, req, res, inTokens, outTokens)
                     if (activeProjectId) {
-                        logDetailAi(activeProjectId, slideObj.page, phase2Prompt, slideData);
+                        const usage = result.usage;
+                        logDetailAi(
+                            activeProjectId, 
+                            slideObj.page, 
+                            phase2Prompt, 
+                            slideData,
+                            usage?.promptTokenCount,
+                            usage?.candidatesTokenCount
+                        );
                     }
 
                     updateSlideData(slideData.page, {

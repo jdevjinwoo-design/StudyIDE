@@ -291,7 +291,11 @@ ${nextSlide ? `[다음 슬라이드 ${nextSlide.page} 텍스트]\n${nextSlide.te
 ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강의록]\n${slideTranscript}\n` : ''}
 
 [응답 규격 - CRITICAL]
-오직 아래의 단일 JSON 객체 구조만 반환하십시오. 마크다운 백틱 금지.
+오직 아래의 단일 JSON 객체 구조만 반환하십시오. 
+- **주의**: JSON 내부의 "summary" 필드에 마크다운을 작성할 때, 본문의 큰따옴표(")는 반드시 `\"`로 이스케이프하거나 작은따옴표(')를 사용하십시오.
+- 절대로 JSON 구조를 깨뜨리는 제어 문자를 포함하지 마십시오.
+- 마크다운 백틱(```json)이나 불필요한 서술 없이 객체 본체만 반환하십시오.
+
 {
 "page": ${currentSlideIndex},
 "summary": "이미지 분석 정보가 결합된 정교한 마크다운 형식의 심층 분석 텍스트",
@@ -315,7 +319,26 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
             if (!response.ok) throw new Error("Vision 분석 API 호출 실패");
 
             const data = await response.json();
-            const result = JSON.parse(extractSafeJSON(data.text));
+            const rawText = data.text;
+            
+            let result;
+            try {
+                const cleaned = extractSafeJSON(rawText);
+                result = JSON.parse(cleaned);
+            } catch (parseErr: any) {
+                console.error("JSON Parse Error Trace:", parseErr, rawText);
+                addLog('error', `AI 응답 파싱 실패 (JSON 구조 오류). 원문 전송 중...`, { raw: rawText });
+                
+                // 파싱 실패 시 텍스트만이라도 summary에 저장하는 폴백
+                updateSlideData(currentSlideIndex, { 
+                    summary: rawText,
+                    status: 'analyzed', // 일단 분석된 것으로 처리
+                    isAnalyzingImage: false,
+                    askStatus: ''
+                });
+                return;
+            }
+
             const visionSummary = result.summary;
             const usage = data.usage;
 

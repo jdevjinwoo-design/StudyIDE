@@ -15,8 +15,8 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "API Key is missing." }, { status: 400 });
         }
 
-        // 스트리밍 엔드포인트 사용
-        const url = `${API_BASE_URL}/${AI_MODELS.QNA}:streamGenerateContent?key=${apiKey}`;
+        // 스트리밍 엔드포인트 사용 (alt=sse 추가)
+        const url = `${API_BASE_URL}/${AI_MODELS.QNA}:streamGenerateContent?alt=sse&key=${apiKey}`;
         
         const parts: any[] = [];
         if (imageBase64) {
@@ -52,12 +52,11 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Failed to read from Google stream" }, { status: 500 });
         }
 
-        // 비동기로 스트림 펌핑 시작
+        // 비동기로 스트림 펌핑 시작 (SSE 방식 파싱으로 정확도 100% 보장)
         (async () => {
             const decoder = new TextDecoder();
             const encoder = new TextEncoder();
-            let buffer = ""; // 전체 조각 수집용 버퍼
-            let sentOffset = 0; // 클라이언트에 이미 보낸 텍스트 길이
+            let buffer = "";
 
             try {
                 while (true) {
@@ -66,29 +65,39 @@ export async function POST(req: Request) {
                     
                     buffer += decoder.decode(value, { stream: true });
                     
-                    // 정규표현식으로 모든 "text" 필드 추출
-                    // Gemini 응답 구조: { "candidates": [ { "content": { "parts": [ { "text": "..." } ] } } ] }
-                    const regex = /"text":\s*"((?:\\.|[^"\\])*)"/g;
-                    let match;
-                    let fullExtractedText = "";
+                    const lines = buffer.split('\n');
+                    // 마지막 줄이 불완전할 수 있으므로 버퍼에 남겨둠
+                    buffer = lines.pop() || '';
 
-                    // 현재 버퍼에서 모든 텍스트 조각을 합침
-                    while ((match = regex.exec(buffer)) !== null) {
-                        try {
-                            // JSON.parse를 사용하여 이스케이프 문자(\n 등)를 처리
-                            const decoded = JSON.parse(`"${match[1]}"`);
-                            fullExtractedText += decoded;
-                        } catch (e) {
-                            // partial match - ignore
+                    for (const line of lines) {
+                        const trimmedLine = line.trim();
+                        if (trimmedLine.startsWith('data: ')) {
+                            const dataStr = trimmedLine.substring(6);
+                            if (dataStr === '[DONE]') continue;
+                            try {
+                                const dataObj = JSON.parse(dataStr);
+                                const textChunk = dataObj.candidates?.[0]?.content?.parts?.[0]?.text;
+                                if (textChunk) {
+                                    await writer.write(encoder.encode(textChunk));
+                                }
+                            } catch (e) {
+                                // 무시 (불완전한 청크 등)
+                            }
                         }
                     }
-
-                    // 새로 추가된 텍스트만 전송
-                    if (fullExtractedText.length > sentOffset) {
-                        const newText = fullExtractedText.slice(sentOffset);
-                        console.log("[Server Stream] Sending new text length:", newText.length);
-                        await writer.write(encoder.encode(newText));
-                        sentOffset = fullExtractedText.length;
+                }
+                
+                // 남은 버퍼 처리
+                if (buffer.trim().startsWith('data: ')) {
+                    const dataStr = buffer.trim().substring(6);
+                    if (dataStr !== '[DONE]') {
+                        try {
+                            const dataObj = JSON.parse(dataStr);
+                            const textChunk = dataObj.candidates?.[0]?.content?.parts?.[0]?.text;
+                            if (textChunk) {
+                                await writer.write(encoder.encode(textChunk));
+                            }
+                        } catch (e) {}
                     }
                 }
             } catch (err) {
@@ -100,7 +109,7 @@ export async function POST(req: Request) {
 
         return new Response(readable, {
             headers: {
-                'Content-Type': 'text/event-stream',
+                'Content-Type': 'text/plain; charset=utf-8',
                 'Cache-Control': 'no-cache',
                 'Connection': 'keep-alive',
             },

@@ -82,11 +82,18 @@ export default function ControlPanel() {
             return;
         }
 
-        // 대본 존재 여부 체크
         const sData = useSlideStore.getState().slidesData;
+        const currentMode = useSlideStore.getState().analysisMode;
+        const pendingSlides = pagesText.filter(p => sData[p.page]?.status !== 'analyzed');
+
+        if (pendingSlides.length === 0) {
+            alert("모든 슬라이드가 이미 분석되어 있습니다. 추가 작업이 없습니다.");
+            return;
+        }
+
         const hasAnyTranscript = Object.values(sData).some(d => d.transcript && d.transcript.trim().length > 0);
 
-        if (!hasAnyTranscript) {
+        if (!hasAnyTranscript && currentMode === 'deep') {
             const proceedWithoutTranscript = confirm(
                 "📌 매핑된 강의록 대본이 없습니다.\n\n" +
                 "대본이 없으면 슬라이드 텍스트만으로 분석을 진행합니다.\n" +
@@ -97,6 +104,17 @@ export default function ControlPanel() {
                 logger.info("강의록 업로드를 위해 분석이 취소되었습니다.");
                 return;
             }
+        }
+
+        const estimatedCost = currentMode === 'lite' 
+            ? Math.ceil(pendingSlides.length * 1.8) 
+            : Math.ceil(pendingSlides.length * 2.0);
+
+        const confirmMsg = `총 ${pendingSlides.length}장의 미분석 슬라이드를 분석합니다.\n[${currentMode === 'lite' ? '경제형 이미지 분석' : '프리미엄 텍스트 분석'} 모드]\n\n예상 API 청구 비용: 약 ${estimatedCost}원 (Gemini 3.0 Flash Preview 기준)\n\n파이프라인을 가동하시겠습니까?`;
+        
+        if (!confirm(confirmMsg)) {
+            logger.info("파이프라인 가동이 취소되었습니다.");
+            return;
         }
 
         setPipelineStatus(true, 0, "진행중", "파이프라인 가동 중...");
@@ -296,13 +314,6 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     logger.error(`[Slide ${slideObj.page}] 파싱 실패`, result.text);
                 }
             };
-
-            const pendingSlides = pagesText.filter(p => useSlideStore.getState().slidesData[p.page]?.status !== 'analyzed');
-
-            if (pendingSlides.length === 0) {
-                setPipelineStatus(false, 100, "분석 완료", "모든 슬라이드가 이미 분석되어 있습니다. 추가 작업이 없습니다.");
-                return;
-            }
 
             if (isTier1()) {
                 setPipelineStatus(true, 50, "진행중", `총 ${pendingSlides.length}장 동시 연산 중... (기존 완료 항목 스킵)`);

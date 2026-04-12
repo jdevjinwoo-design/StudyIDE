@@ -6,7 +6,7 @@ export const runtime = 'edge';
 export async function POST(req: Request) {
     try {
         const body = await req.json();
-        const { prompt, customKey } = body;
+        const { prompt, customKey, imageBase64 } = body;
         
         const apiKey = customKey || process.env.GEMINI_API_KEY;
         console.log("[AI Stream] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
@@ -18,12 +18,23 @@ export async function POST(req: Request) {
         // 스트리밍 엔드포인트 사용
         const url = `${API_BASE_URL}/${AI_MODELS.QNA}:streamGenerateContent?key=${apiKey}`;
         
+        const parts: any[] = [];
+        if (imageBase64) {
+            parts.push({
+                inlineData: {
+                    mimeType: "image/jpeg",
+                    data: imageBase64
+                }
+            });
+        }
+        parts.push({ text: prompt });
+
+        const payload = { contents: [{ parts }] };
+
         const response = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }]
-            })
+            body: JSON.stringify(payload)
         });
 
         if (!response.ok) {

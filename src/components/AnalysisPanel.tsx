@@ -411,10 +411,20 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     .map((t: any) => `User: ${t.question}\nAI: ${t.answer}`)
                     .join('\n\n');
 
-            // 1. AI에게 슬라이드 맥락 제공 (이미지 분석 결과 포함)
+            // 1. AI에게 슬라이드 맥락 제공
+            const currentMode = useSlideStore.getState().analysisMode;
+            let imageBase64: string | undefined = undefined;
+            if (currentMode === 'lite') {
+                const canvas = document.querySelector(`canvas[data-page="${slideIndex}"]`) as HTMLCanvasElement;
+                if (canvas) {
+                    imageBase64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+                }
+            }
+
             const contextPrompt = `
 당신은 강의 자료와 교수님의 강의록을 완벽히 숙지한 AI 비서입니다.
 사용자의 질문에 대해 현재 슬라이드 내용과 강의록의 맥락을 결합하여 성실히 답변하십시오.
+${imageBase64 ? '첨부된 슬라이드 이미지를 최우선으로 참고하여 사용자의 질문에 답하십시오.' : ''}
 
 [슬라이드 ${slideIndex} 분석 자료]
 - 텍스트 요약: ${currentData.summary}
@@ -450,7 +460,7 @@ ${question}
                     aiThreads: updatedThreads,
                     askStatus: 'AI가 답변을 작성하고 있습니다...'
                 });
-            });
+            }, imageBase64);
 
             // 3. SUMMARY 태그 파싱 및 저장 (Step 3: QnA 요약 최적화)
             const summaryMatch = accumulatedText.match(/\[SUMMARY:\s*(.*?)\s*\]/);

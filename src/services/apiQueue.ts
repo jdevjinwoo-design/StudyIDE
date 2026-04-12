@@ -79,7 +79,7 @@ class ApiQueueManager {
     /**
      * Q&A 전용 스트리밍 (쿨다운 바이패스)
      */
-    async stream(prompt: string, onChunk: (chunk: string) => void): Promise<string> {
+    async stream(prompt: string, onChunk: (chunk: string) => void, imageBase64?: string): Promise<string> {
         const customKey = useSlideStore.getState().apiKey;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 60000);
@@ -88,7 +88,7 @@ class ApiQueueManager {
             const response = await fetch('/api/generate/stream', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt, customKey }),
+                body: JSON.stringify({ prompt, customKey, imageBase64 }),
                 signal: controller.signal
             });
 

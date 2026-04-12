@@ -5,7 +5,6 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { apiManager } from '@/services/apiQueue';
-import { logQnaAi } from '@/actions/projectActions';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
 
 export default function AnalysisPanel() {
@@ -366,22 +365,13 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 relation: result.relation,
                 status: 'analyzed',
                 isAnalyzingImage: false,
-                askStatus: ''
+                askStatus: '',
+                input_tokens: usage?.promptTokenCount,
+                output_tokens: usage?.candidatesTokenCount,
+                request: { type: 'vision_detailed_request', prompt: visionPrompt, image: "(omitted)" },
+                response: result
             });
             setVisionRequest(''); 
-
-            // 로그 기록 (상세 분석 로그 테이블에 저장)
-            if (activeProjectId) {
-                const { logDetailAi } = await import('@/actions/projectActions');
-                await logDetailAi(
-                    activeProjectId, 
-                    currentSlideIndex, 
-                    { type: 'vision_detailed_request', prompt: visionPrompt, image: base64Image }, 
-                    result,
-                    usage?.promptTokenCount,
-                    usage?.candidatesTokenCount
-                );
-            }
 
             alert("✅ 이미지 분석이 완료되었습니다. 이제 Q&A에서 이 정보를 활용할 수 있습니다.");
 
@@ -485,12 +475,6 @@ ${question}
             if (summaryMatch && summaryMatch[1]) {
                 const updatedSummary = summaryMatch[1].trim();
                 updateSlideData(slideIndex, { conversationSummary: updatedSummary });
-            }
-
-            // QnA 로그 저장 (필요 시 SUMMARY 포함 전문 저장)
-            if (useSlideStore.getState().activeProjectId) {
-                const talkNo = (useSlideStore.getState().slidesData[slideIndex]?.aiThreads || []).length;
-                await logQnaAi(useSlideStore.getState().activeProjectId!, slideIndex, talkNo, contextPrompt, fullAnswerWithSummary);
             }
 
         } catch (error: any) {

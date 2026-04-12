@@ -137,7 +137,8 @@ export async function saveSlideData(id: string, page: number, data: any) {
   if (data.relation && !finalSummary.includes('> **맥락 및 관계:**')) {
     finalSummary = `> **맥락 및 관계:** ${data.relation}\n\n${finalSummary}`;
   }
-  const { error } = await supabase.from('slides').upsert({
+  
+  const upsertPayload: any = {
     project_id: id,
     slide_number: page,
     summary: finalSummary,
@@ -145,64 +146,19 @@ export async function saveSlideData(id: string, page: number, data: any) {
     image_overview: data.imageOverview || null,
     qna_summary: data.conversationSummary || null,
     quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "" }
-  }, { onConflict: 'project_id, slide_number' });
+  };
+
+  if (data.input_tokens !== undefined) upsertPayload.input_tokens = data.input_tokens;
+  if (data.output_tokens !== undefined) upsertPayload.output_tokens = data.output_tokens;
+  if (data.request !== undefined) upsertPayload.request = data.request;
+  if (data.response !== undefined) upsertPayload.response = data.response;
+
+  const { error } = await supabase.from('slides').upsert(upsertPayload, { onConflict: 'project_id, slide_number' });
   if (!error) {
     await touchUpdate(id);
   } else {
     console.error("Slide data save error:", error);
   }
-}
-
-/**
- * AI 로그 저장 함수들 (Supabase Storage 파일 기반)
- */
-
-export async function appendApiLogToFile(projectId: string, logEntry: any) {
-  try {
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData?.user) return;
-    
-    const path = `${userData.user.id}/${projectId}/api_history.json`;
-    let history: any[] = [];
-    
-    // 기존 로그 파일 가져오기 시도
-    const { data: existingData } = await supabase.storage.from('project-files').download(path);
-    if (existingData) {
-      try {
-        const text = await existingData.text();
-        history = JSON.parse(text);
-      } catch (e) {}
-    }
-
-    history.push({ timestamp: new Date().toISOString(), ...logEntry });
-
-    // 업데이트된 로그 파일 업로드
-    const file = new File([JSON.stringify(history, null, 2)], 'api_history.json', { type: 'application/json' });
-    const { error } = await supabase.storage.from('project-files').upload(path, file, { upsert: true });
-    
-    if (error) {
-      console.error("API Log Upload Error:", error);
-    }
-  } catch (e) {
-    console.error("API Log Exception:", e);
-  }
-}
-
-export async function logGlobalAi(projectId: string, request: any, response: any, inputTokens?: number, outputTokens?: number) {
-  await appendApiLogToFile(projectId, { type: 'global', request, response, inputTokens, outputTokens });
-}
-
-export async function logDetailAi(projectId: string, slideNo: number, request: any, response: any, inputTokens?: number, outputTokens?: number) {
-  let cleanRequest = request;
-  if (typeof request === 'object' && request !== null) {
-    cleanRequest = { ...request };
-    if (cleanRequest.image) cleanRequest.image = "(BASE64_IMAGE_DATA_OMITTED_FOR_LOG)";
-  }
-  await appendApiLogToFile(projectId, { type: 'detail', slideNo, request: cleanRequest, response, inputTokens, outputTokens });
-}
-
-export async function logQnaAi(projectId: string, slideNo: number, talkNo: number, request: any, response: any, inputTokens?: number, outputTokens?: number) {
-  await appendApiLogToFile(projectId, { type: 'qna', slideNo, talkNo, request, response, inputTokens, outputTokens });
 }
 
 export async function uploadProjectPDF(id: string, formData: FormData) {

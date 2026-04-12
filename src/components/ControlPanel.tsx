@@ -1,7 +1,7 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
-import { uploadProjectTranscript, logGlobalAi, logDetailAi } from '@/actions/projectActions';
+import { uploadProjectTranscript } from '@/actions/projectActions';
 import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
 import { useState } from 'react';
@@ -161,18 +161,6 @@ export default function ControlPanel() {
                 const cleanJsonStr = extractSafeJSON(phase1Res);
                 const parsedPhase1 = JSON.parse(cleanJsonStr);
 
-                // Phase 1 로그 저장 (pjid, req, res, inTokens, outTokens)
-                if (activeProjectId) {
-                    const usage = phase1Result.usage;
-                    await logGlobalAi(
-                        activeProjectId, 
-                        phase1Prompt, 
-                        parsedPhase1, 
-                        usage?.promptTokenCount, 
-                        usage?.candidatesTokenCount
-                    );
-                }
-
                 globalContext = parsedPhase1.globalContext;
                 const chapters = parsedPhase1.chapters || [];
                 chapterMapStr = JSON.stringify(chapters, null, 2);
@@ -290,24 +278,16 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 try {
                     const cleanJson = extractSafeJSON(result.text);
                     const slideData = JSON.parse(cleanJson);
-
-                    // Phase 2 로그 저장 (pjid, slideNo, req, res, inTokens, outTokens)
-                    if (activeProjectId) {
-                        const usage = result.usage;
-                        await logDetailAi(
-                            activeProjectId, 
-                            slideObj.page, 
-                            phase2Prompt, 
-                            slideData,
-                            usage?.promptTokenCount,
-                            usage?.candidatesTokenCount
-                        );
-                    }
+                    const usage = result.usage;
 
                     updateSlideData(slideData.page, {
                         status: 'analyzed',
                         summary: slideData.summary,
-                        relation: slideData.relation
+                        relation: slideData.relation,
+                        input_tokens: usage?.promptTokenCount,
+                        output_tokens: usage?.candidatesTokenCount,
+                        request: { prompt: phase2Prompt, imageBase64: imageBase64 ? "(omitted)" : undefined },
+                        response: slideData
                     });
                     logger.success(`[Slide ${slideData.page}] 분석 완료`);
                 } catch (e: any) {

@@ -38,6 +38,10 @@ export interface SlideData {
   imageOverview?: string; // 시각적(이미지) 분석 결과 요약
   conversationSummary?: string; // QnA 대화 요약 컨텍스트
   isAnalyzingImage?: boolean;  // 이미지 분석 진행 중 여부
+  input_tokens?: number;
+  output_tokens?: number;
+  request?: any;
+  response?: any;
 }
 
 export interface SlideText {

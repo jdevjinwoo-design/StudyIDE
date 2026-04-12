@@ -311,7 +311,29 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     });
                     logger.success(`[Slide ${slideData.page}] 분석 완료`);
                 } catch (e: any) {
-                    logger.error(`[Slide ${slideObj.page}] 파싱 실패`, result.text);
+                    // JSON 파싱 실패 시, 복구 시도 (정규식 기반 강제 추출)
+                    logger.warn(`[Slide ${slideObj.page}] 표준 JSON 파싱 실패, 강제 복구를 시도합니다.`);
+                    try {
+                        const rawText = result.text;
+                        const summaryMatch = rawText.match(/"summary"\s*:\s*"([\s\S]*?)"\s*,\s*"relation"/);
+                        const relationMatch = rawText.match(/"relation"\s*:\s*"([\s\S]*?)"/);
+                        
+                        if (summaryMatch && relationMatch) {
+                            const recoveredSummary = summaryMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+                            const recoveredRelation = relationMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+                            
+                            updateSlideData(slideObj.page, {
+                                status: 'analyzed',
+                                summary: recoveredSummary,
+                                relation: recoveredRelation
+                            });
+                            logger.success(`[Slide ${slideObj.page}] 텍스트 강제 복구 및 분석 완료`);
+                        } else {
+                            throw new Error("정규식 복구 실패");
+                        }
+                    } catch (recoveryErr) {
+                        logger.error(`[Slide ${slideObj.page}] 파싱 및 복구 실패`, result.text);
+                    }
                 }
             };
 

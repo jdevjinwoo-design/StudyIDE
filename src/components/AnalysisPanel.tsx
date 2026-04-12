@@ -327,16 +327,34 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 result = JSON.parse(cleaned);
             } catch (parseErr: any) {
                 console.error("JSON Parse Error Trace:", parseErr, rawText);
-                addLog('error', `AI 응답 파싱 실패 (JSON 구조 오류). 원문 전송 중...`, { raw: rawText });
+                addLog('error', `AI 응답 파싱 실패 (JSON 구조 오류). 강제 복구 시도 중...`, { raw: rawText });
                 
-                // 파싱 실패 시 텍스트만이라도 summary에 저장하는 폴백
-                updateSlideData(currentSlideIndex, { 
-                    summary: rawText,
-                    status: 'analyzed', // 일단 분석된 것으로 처리
-                    isAnalyzingImage: false,
-                    askStatus: ''
-                });
-                return;
+                try {
+                    const summaryMatch = rawText.match(/"summary"\s*:\s*"([\s\S]*?)"\s*,\s*"relation"/);
+                    const relationMatch = rawText.match(/"relation"\s*:\s*"([\s\S]*?)"/);
+                    
+                    if (summaryMatch && relationMatch) {
+                        const recoveredSummary = summaryMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+                        const recoveredRelation = relationMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+                        
+                        result = {
+                            page: currentSlideIndex,
+                            summary: recoveredSummary,
+                            relation: recoveredRelation
+                        };
+                    } else {
+                        throw new Error("정규식 복구 실패");
+                    }
+                } catch(recoveryErr) {
+                    // 파싱 실패 시 텍스트만이라도 summary에 저장하는 폴백
+                    updateSlideData(currentSlideIndex, { 
+                        summary: rawText,
+                        status: 'analyzed', // 일단 분석된 것으로 처리
+                        isAnalyzingImage: false,
+                        askStatus: ''
+                    });
+                    return;
+                }
             }
 
             const visionSummary = result.summary;

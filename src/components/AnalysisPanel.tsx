@@ -69,32 +69,36 @@ export default function AnalysisPanel() {
         try {
             const userReq = quizPromptInput.trim() || '난이도 중, 5문제';
 
-            const quizPrompt = `당신은 대학 강의 퀴즈 출제 전문가입니다.
-아래 슬라이드 분석 내용과 강의록을 바탕으로, 학생이 핵심 개념을 잘 이해했는지 평가할 수 있는 **객관식 퀴즈**를 출제하십시오.
+            const quizPrompt = `당신은 아이비리그 대학의 수석 평가 설계자이자 교육 퀴즈 전문가입니다.
+아래 슬라이드의 핵심 요약과 교수님의 강의록을 분석하여, 학생들의 **인지적 이해도와 응용력을 완벽하게 검증할 수 있는 최상급 객관식 퀴즈**를 출제해야 합니다.
+
+[분석 및 출제 원칙]
+1. 단순 암기식 내용보다, 원리에 대한 이해와 응용을 묻는 질문을 1문제 이상 포함하세요.
+2. 선택지(Options)는 매력적인 오답(Distractors)을 포함하여 변별력이 높게 설계해야 합니다.
+3. 해설(Explanation)은 단순히 정답을 확인하는 수준이 아니라, "왜 다른 보기는 오답인지"와 핵심 개념의 원리를 다시 한번 짚어주는 미니 강의 수준으로 상세하게 작성하세요.
 
 [슬라이드 ${currentSlideIndex} 분석 요약]
 ${currentData.summary}
 
-${currentData.transcript ? `[교수 강의록]\n${currentData.transcript}` : ''}
+${currentData.transcript ? `[교수 강의록 (중요 출제 기반)]\n${currentData.transcript}` : ''}
 
-[출제 요청]
+[출제 요청 (난이도 및 문항 수)]
 ${userReq}
 
 [응답 규격 - CRITICAL]
-반드시 아래 형식의 순수 JSON만 반환하십시오. 마크다운 백틱 금지.
+응답은 반드시 아래 JSON 스키마를 완벽히 준수해야 하며, 어떠한 마크다운 백틱(\`\`\`)도 객체를 감싸는 데 사용하지 마십시오.
 {
   "questions": [
     {
       "id": 1,
-      "question": "문제 내용",
+      "question": "문제 내용 (명확하고 논리적인 질문)",
       "options": ["①선택지1", "②선택지2", "③선택지3", "④선택지4"],
       "answer": 0,
-      "explanation": "정답 해설"
+      "explanation": "정답이 0인 이유와 오답 함정에 대한 분석을 포함한 심층 해설"
     }
   ]
 }
-
-answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
+* answer 필드는 정답 선택지의 0-based 인덱스 구조를 가집니다.`;
 
             setQuizGenStatus('AI가 문제를 생성하고 있습니다...');
             addLog('info', `슬라이드 ${currentSlideIndex}에 대한 퀴즈 생성 시작`, { prompt: userReq });
@@ -188,19 +192,21 @@ answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
                 `- 문제: ${q.question}\n  오답: ${q.options[q.userAnswer]}\n  정답: ${q.options[q.answer]}\n  해설: ${q.explanation}`
             ).join('\n\n');
 
-            const analysisPrompt = `당신은 학습 취약점 분석 전문가입니다.
-아래는 학생이 틀린 문제 목록입니다. 이를 바탕으로 학생의 핵심 취약점을 분석하고 보완 학습 방향을 제시하십시오.
+            const analysisPrompt = `당신은 학생 개개인의 인지적 사각지대를 찾아내고 교정해 주는 1:1 맞춤형 AI 튜터입니다.
+아래 제공된 [학생의 오답 내역] 및 [강의 원본 맥락]을 심층 분석하여, 단순한 문제 풀이를 넘어 학생의 '개념적 취약점'을 보완하는 리포트를 작성해야 합니다.
 
-[슬라이드 ${currentSlideIndex} 개요]
-${currentData.summary?.substring(0, 500)}
-
-[오답 목록]
+[오답 내역]
 ${wrongSummary}
 
-[분석 요청]
-1. 오답 패턴에서 드러나는 개념적 취약점을 지적하십시오.
-2. 해당 취약점을 보완하기 위한 구체적인 학습 전략을 마크다운으로 서술하십시오.
-3. 친절한 한국어로 작성하십시오.`;
+[강의 원본 맥락 (슬라이드 ${currentSlideIndex})]
+${currentData.summary?.substring(0, 1000)}
+
+[분석 및 작성 가이드라인]
+1. 💡 **취약점 스캔**: 학생이 고른 오답들을 관통하는 '공통적인 논리적 오류'나 '오해하고 있는 핵심 개념'을 진단하세요.
+2. 🔄 **개념 교정 (First Principles)**: 학생이 부족한 기저 원리(First Principles)를 매우 쉽게, 비유 등을 사용하여 다시 한번 풀어서 설명해 주세요.
+3. 🎯 **행동 중심의 복습 전략**: "무엇을 다시 읽어보라" 수준이 아닌, "어떤 방식으로 사고의 흐름을 고쳐라"와 같은 구체적이고 실천적인 복습 가이드를 제시하세요.
+
+결과는 읽기 쉽게 한국어로 번역된 형태의 구조적인 마크다운(제목, 글머리 기호, 이모지 등 적극 활용)으로 출력하세요.`;
 
             const analysisResult = await apiManager.enqueue(analysisPrompt);
             const report = analysisResult.text;
@@ -263,7 +269,7 @@ ${wrongSummary}
             await page.render({ canvasContext: ctx!, viewport }).promise;
             const base64Image = canvas.toDataURL('image/jpeg', 0.8);
 
-            updateSlideData(currentSlideIndex, { askStatus: '시각적 정보 분석 중 (Gemini Vision)...' });
+            updateSlideData(currentSlideIndex, { askStatus: '시각적 정보 분석 중 (Vision)...' });
 
             // 2. 통합 심층 분석 프롬프트 생성 (Phase 2 로직 이식 + Vision + Custom)
             const currentIndex = pagesText.findIndex(p => p.page === currentSlideIndex);
@@ -273,45 +279,35 @@ ${wrongSummary}
             const globalContext = globalMetadata.overview || '데이터 없음';
             const chapterMapStr = globalMetadata.chapterMap || '[]';
 
-            const basePrompt = `당신은 이미지 정보와 학술적 맥락을 결합하여 지식을 해부하는 '시각적 지식 분석 엔진'입니다. 
+            const basePrompt = `당신은 시각적 복잡성(그래프, 다이어그램, 도표, 알고리즘)과 학술적 맥락을 통합하여 지식을 직관적으로 해부해 주는 **시각 지식 도슨트(도해 해설가)**입니다.
 
-[거시적 문맥 (목차 지도)]
+[거시적 문맥 흐름도]
 전체 요약: ${globalContext}
-전체 목차 흐름도(Chapter Map):
-${chapterMapStr}
+현재 분석 중인 [${currentSlideIndex}번] 슬라이드는 앞뒤 문맥 위에서, 첨부된 시각 정보와 결합하여 심층 분석되어야 합니다.
 
-현재 분석 중인 [${currentSlideIndex}번] 슬라이드는 위 목차 지도 상의 위치와 아래의 시각 정보를 결합하여 심층 분석되어야 합니다.
-
-[분석 및 서술 가이드라인]
-1. **시각 정보와 텍스트의 결합**: 슬라이드 이미지 내의 도표, 그래프, 그림의 의미를 텍스트 내용과 연결하여 그 기저 원리(First Principles)를 설명하십시오.
-2. **교수 강조점 및 뉘앙스 분석**: 
-   - 강의록([핵심 분석 소스])이 있다면, 교수님이 왜 이 시각 자료를 사용했는지, 어느 부분을 중요하게 언급했는지 파악하여 서술하십시오.
-3. **추가 개념 설명**: 슬라이드와 대본에 없더라도 이해에 필수적인 배경 지식이 있다면 "### 📚 추가 개념 설명" 섹션을 하단에 추가하십시오.
-4. **연습문제 풀이**: 슬라이드 내에 실제 연습문제나 예제가 시각적으로 확인된다면 상세한 풀이 과정을 제공하십시오. (없다면 절대 지어내지 마십시오.)
-5. Logical Reasoning: 이 슬라이드가 전후 맥락(Slide ${prevSlide?.page || '없음'} -> ${currentSlideIndex} -> ${nextSlide?.page || '없음'})에서 어떤 논리적 연결고리를 갖는지 설명하십시오.
+[시각 정보 분석 및 서술 가이드라인]
+1. 🔍 **시각 데이터의 언어화**: 이미지에 포함된 다이어그램, 데이터 그래프, 알고리즘 구조 등이 있다면 눈에 보이지 않는 상호작용과 핵심 의미를 텍스트로 풀어 명확히 설명하세요.
+2. 🔗 **텍스트와 이미지의 연결**: 슬라이드 원문 텍스트 및 오디오(강의록)가 단순히 이미지를 설명하고 있는지, 아니면 비판/확장하고 있는지 파악하여 기저 원리를 밝히세요.
+3. 📝 **구조화된 테이블 변환**: 정보가 너무 산발적이거나 비교 대조군이 명확하다면, 내용을 억지로 줄글로 쓰지 말고 **마크다운 테이블(표)**로 정리해 시각적 효율성을 극대화하세요.
+4. 🔢 **문제/예제 해설**: 만약 첨부된 슬라이드 이미지에 연습문제나 수식이 캡처되어 있다면, 문제를 식별하고 풀이 과정을 수학적/논리적 단계별로 아주 상세하게 서술하세요.
 
 [참고 문맥 데이터]
-${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 텍스트]\n${prevSlide.text}\n` : ''}
-[현재 슬라이드 ${currentSlideIndex} 텍스트]
+[현재 슬라이드 ${currentSlideIndex} 원본 추출 텍스트]
 ${pagesText[currentIndex]?.text || ''}
-${nextSlide ? `[다음 슬라이드 ${nextSlide.page} 텍스트]\n${nextSlide.text}\n` : ''}
-
-${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강의록]\n${slideTranscript}\n` : ''}
+${slideTranscript ? `\n[💥교수님의 강의록 (이미지 해설의 힌트)]\n${slideTranscript}\n` : ''}
 
 [응답 규격 - CRITICAL]
-오직 아래의 단일 JSON 객체 구조만 반환하십시오. 
-- **주의**: JSON 내부의 "summary" 필드에 마크다운을 작성할 때, 본문의 큰따옴표(")는 반드시 \`\\"\`로 이스케이프하거나 작은따옴표(')를 사용하십시오.
-- 절대로 JSON 구조를 깨뜨리는 제어 문자를 포함하지 마십시오.
-- 마크다운 백틱(\`\`\`json)이나 불필요한 서술 없이 객체 본체만 반환하십시오.
+오직 아래의 단일 JSON 객체 구조만 반환해야 하며, 어떠한 마크다운 백틱(\`\`\`)도 객체를 감싸는 데 사용하지 마십시오.
+내부 summary 필드는 마크다운 헤딩(##), 볼드(**), 테이블, 코트(\`> \`)를 아름답게 조합하여 매우 시각적이고 전문적인 해설로 구성되어야 합니다. 또한 큰따옴표(")를 JSON 내부에 사용할 때는 반드시 이스케이프(\\") 처리하세요.
 
 {
 "page": ${currentSlideIndex},
-"summary": "반드시 구조화된 마크다운(## 제목, - 글머리 기호, **굵은 글씨**, > 인용구 등)을 사용하여 가독성 높게 작성된 이미지 결합 심층 분석 텍스트",
-"relation": "학습 흐름 속에서 이 슬라이드의 위치와 인과관계"
+"summary": "구조화된 마크다운을 사용한 고품질/고밀도의 텍스트-이미지 결합 심도 분석 해설 리포트",
+"relation": "이 슬라이드의 시각적 자료가 학습 흐름 속에서 차지하는 역할과 중요도 (간결하게)"
 }`;
 
             const visionPrompt = visionRequest.trim() 
-                ? `[사용자 특별 요청 사항: "${visionRequest}"]\n\n위 요청 사항을 분석의 최우선 순위로 삼아 다음 미션을 수행하십시오.\n\n${basePrompt}`
+                ? `[사용자 특별 요청 사항: "${visionRequest}"]\n\n위 사용자 요청 사항을 분석의 최우선 순위(우대 조건)로 삼아 다음 미션을 철저히 수행하십시오.\n\n${basePrompt}`
                 : basePrompt;
 
             const response = await fetch('/api/generate/vision', {
@@ -418,11 +414,10 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
         try {
             updateSlideData(slideIndex, { askStatus: '슬라이드 및 강의 대본 대조 중...' });
             
-            // 0. 대화 히스토리 구성 (현재 질문 제외 이전 내역만)
             // 0. 대화 컨텍스트 구성 (요약본 우선 사용)
             // 요약이 있으면 요약을 보내고, 없으면 마지막 5개 대화 히스토리를 보냄
             const historyContext = currentData.conversationSummary 
-                ? `[이전 대화 요약]\n${currentData.conversationSummary}`
+                ? `[이전 대화 핵심 요약 리포트]\n${currentData.conversationSummary}`
                 : (currentData.aiThreads || [])
                     .filter((t: any) => !t.isPending)
                     .slice(-5)
@@ -439,28 +434,26 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 }
             }
 
-            const contextPrompt = `
-당신은 강의 자료와 교수님의 강의록을 완벽히 숙지한 AI 비서입니다.
-사용자의 질문에 대해 현재 슬라이드 내용과 강의록의 맥락을 결합하여 성실히 답변하십시오.
-${imageBase64 ? '첨부된 슬라이드 이미지를 최우선으로 참고하여 사용자의 질문에 답하십시오.' : ''}
+            const contextPrompt = `당신은 전 세계 최고의 전문 지식을 갖춘 '1:1 맞춤형 학술 AI 조교'입니다.
+현재 사용자(학습자)는 제공된 [강의 분석 슬라이드 자료]를 공부하다가 질문을 던졌습니다.
 
-[슬라이드 ${slideIndex} 분석 자료]
-- 텍스트 요약: ${currentData.summary}
-${currentData.imageOverview ? `- 시각적 분석 요약: ${currentData.imageOverview}` : ''}
+[학습 자료 컨텍스트 (슬라이드 ${slideIndex})]
+- 텍스트 딥 요약: ${currentData.summary}
+${currentData.relation ? `- 슬라이드 간 관계 및 맥락: ${currentData.relation}` : ''}
+${currentData.transcript ? `- 🎤 교수님 강의록 (매우 중요): ${currentData.transcript}` : ''}
+${historyContext ? `\n[대화 진행 맥락]\n${historyContext}\n` : ''}
 
-${currentData.relation ? `[슬라이드 간 관계 및 맥락]\n${currentData.relation}\n` : ''}
-${currentData.transcript ? `[교수 강의 보완 설명]\n${currentData.transcript}` : ''}
-${historyContext ? `\n[대화 맥락]\n${historyContext}\n` : ''}
+[사용자의 질문]
+"${question}"
 
-[사용자 질문]
-${question}
+[답변 가이드라인]
+1. 단순한 사실 나열보다는, 사용자의 질문 배경을 유추하고 **이해하기 쉬운 비유나 명확한 예시**를 적극 활용하여 설명하세요.
+2. 수식이 등장하거나 설명에 수학적 표기가 효율적이라면 완벽한 **LaTeX 문법**을 사용하세요.
+3. 교수님의 강의록에 답변의 힌트나 특별히 강조된 내용이 있다면 반드시 "교수님께서 대본에서 언급하셨듯..." 이라며 내용을 끄집어내어 연계해 주세요.
+4. 어조는 항상 전문적이고 격려하는 다정한 한국어를 사용하세요.
+5. **[CRITICAL]** 응답의 가장 마지막 줄에 반드시 "[SUMMARY: 현재 질문과 답변, 그리고 이전 대화 맥락을 모두 통합하여 다음번 AI가 읽고 대화의 흐름을 이해할 수 있는 1~2문장의 압축 요약본]" 이라는 태그를 생성하세요. 이 태그라인은 내부 기억 상속용으로 필수입니다.
 
-[지침]
-1. 강의록에 교수님이 강조한 내용이 있다면 이를 우선적으로 반영하십시오.
-2. 수식이 필요한 경우 LaTeX 형식을 사용하십시오.
-3. 친절하고 전문적인 한국어로 답변하십시오.
-4. **중요**: 답변의 마지막에 반드시 "[SUMMARY: 현재까지의 대화 내용을 전체적으로 반영하여 1~2문장으로 요약]" 태그를 포함하십시오. 이 요약은 다음 질문의 맥락으로 사용됩니다.
-`;
+${imageBase64 ? '* ⚠️ 이미지 데이터가 같이 첨부되었으니 질문이 시각 데이터를 다룬다면 최우선적으로 참고하십시오.' : ''}`;
 
             updateSlideData(slideIndex, { askStatus: '교수님의 의도를 분석하여 답변 작성 중...' });
             

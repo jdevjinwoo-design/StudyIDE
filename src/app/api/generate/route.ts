@@ -72,10 +72,6 @@ export async function POST(req: Request) {
             parts.push({ text: prompt });
 
             const payload: any = { contents: [{ parts }] };
-            if (cacheName) {
-                payload.cachedContent = cacheName;
-            }
-
             const response = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

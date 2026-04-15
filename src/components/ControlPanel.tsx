@@ -1,7 +1,7 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
-import { uploadProjectTranscript } from '@/actions/projectActions';
+import { uploadProjectTranscript, insertAiLogGlobal } from '@/actions/projectActions';
 import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
 import { useState } from 'react';
@@ -178,30 +178,26 @@ export default function ControlPanel() {
                 }));
 
                 logger.success("Phase 1 (Global Context & Chapter Map) 도출 완료");
+
+                // 트리거 AI 로그 (ai_logs_global)
+                if (activeProjectId) {
+                    insertAiLogGlobal({
+                        project_id: activeProjectId,
+                        model_type: phase1Result.modelType || 1,
+                        input_tokens: phase1Result.usage?.promptTokenCount || 0,
+                        output_tokens: phase1Result.usage?.candidatesTokenCount || 0,
+                        prompt: phase1Prompt,
+                        response: phase1Res
+                    }).catch(e => console.error("Global Ai Log Insert Failed", e));
+                }
             }
 
             logger.info(`Phase 2 시작 모드: ${isTier1() ? "비동기 병렬 (Burst)" : "순차 대기열 (Sequential)"}`);
 
             let sharedCacheName: string | undefined = undefined;
-            if (currentMode === 'deep') {
-                try {
-                    const sharedContextText = `[거시적 문맥 (목차 지도)]\n전체 요약: ${globalContext}\n전체 목차 흐름도(Chapter Map):\n${chapterMapStr}`;
-                    const cacheRes = await fetch('/api/cache', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ text: sharedContextText, customKey: apiKey })
-                    });
-                    const cacheData = await cacheRes.json();
-                    if (cacheData.cached && cacheData.cacheName) {
-                        sharedCacheName = cacheData.cacheName;
-                        logger.info(`Context Caching 적용 완료 (Token: ${cacheData.tokenCount})`);
-                    } else {
-                        logger.info(`Context Caching 스킵: ${cacheData.reason}`);
-                    }
-                } catch (err) {
-                    logger.error("Context Caching 초기화 실패, 일반 모드로 진행합니다.");
-                }
-            }
+            // OpenAI GPT-4o-mini는 API 레벨에서 >1024 토큰의 공통 접두사에 대해 자동으로 Prompt Caching을 수행합니다.
+            // 따라서 기존 Gemini 전용 Context Caching(api/cache)을 호출하지 않고, 매번 전체 컨텍스트를 프롬프트에 포함하여 보냅니다.
+            logger.info("OpenAI 네이티브 프롬프트 캐싱을 위해 전체 컨텍스트를 전송합니다.");
 
             const processSingleSlide = async (slideObj: any) => {
                 const currentIndex = pagesText.findIndex(p => p.page === slideObj.page);
@@ -284,9 +280,10 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                         status: 'analyzed',
                         summary: slideData.summary,
                         relation: slideData.relation,
-                        input_tokens: usage?.promptTokenCount,
-                        output_tokens: usage?.candidatesTokenCount,
-                        request: { prompt: phase2Prompt, imageBase64: imageBase64 ? "(omitted)" : undefined },
+                        input_tokens: usage?.promptTokenCount || 0,
+                        output_tokens: usage?.candidatesTokenCount || 0,
+                        modelType: result.modelType || 1,
+                        request: { type: 'slide_detail', prompt: phase2Prompt, imageBase64: imageBase64 ? "(omitted)" : undefined },
                         response: slideData
                     });
                     logger.success(`[Slide ${slideData.page}] 분석 완료`);
@@ -434,6 +431,17 @@ ${slideFullData}`;
             const cleanJsonStr = extractSafeJSON(res.text);
             const parsed = JSON.parse(cleanJsonStr);
             const mappings = parsed.mappings || {};
+
+            if (activeProjectId) {
+                insertAiLogGlobal({
+                    project_id: activeProjectId,
+                    model_type: res.modelType || 1,
+                    input_tokens: res.usage?.promptTokenCount || 0,
+                    output_tokens: res.usage?.candidatesTokenCount || 0,
+                    prompt: mappingPrompt,
+                    response: res.text
+                }).catch(e => console.error("Global Ai Log Insert Failed during mapping", e));
+            }
 
             setPipelineStatus(true, 80, "매핑 병합 중", "매핑된 데이터를 슬라이드에 결합하고 있습니다.");
 

@@ -127,6 +127,15 @@ answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
             setGeneratedQuiz(''); 
             setQuizGenStatus('');
 
+            // 퀴즈 로깅 전달 (ai_logs_global 트리거)
+            updateSlideData(currentSlideIndex, {
+                input_tokens: quizResult.usage?.promptTokenCount || 0,
+                output_tokens: quizResult.usage?.candidatesTokenCount || 0,
+                modelType: quizResult.modelType || 1,
+                request: { type: 'quiz_generation', prompt: quizPrompt },
+                response: res
+            });
+
         } catch (err: any) {
             console.error("퀴즈 생성 실패:", err);
             setGeneratedQuiz(`⚠️ 퀴즈 생성에 실패했습니다: ${err.message}`);
@@ -368,6 +377,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 askStatus: '',
                 input_tokens: usage?.promptTokenCount,
                 output_tokens: usage?.candidatesTokenCount,
+                modelType: data.modelType,
                 request: { type: 'vision_detailed_request', prompt: visionPrompt, image: "(omitted)" },
                 response: result
             });
@@ -476,6 +486,13 @@ ${question}
                 const updatedSummary = summaryMatch[1].trim();
                 updateSlideData(slideIndex, { conversationSummary: updatedSummary });
             }
+
+            // QnA 로깅 전달 (ai_logs_qna 트리거)
+            updateSlideData(slideIndex, {
+                modelType: 1, // 1: gpt-4o-mini (현재 스트림 라우트 기본 설정됨)
+                request: { type: 'qna_request', prompt: contextPrompt },
+                response: accumulatedText
+            });
 
         } catch (error: any) {
             console.error("AI 질문 실패:", error);

@@ -11,7 +11,9 @@ export interface AiResponse {
         candidatesTokenCount: number;
         totalTokenCount: number;
     };
+    modelType?: number;
 }
+
 
 class ApiQueueManager {
     private queue: any[] = [];
@@ -155,7 +157,7 @@ class ApiQueueManager {
                 this.logCost(usage.promptTokenCount || 0, usage.candidatesTokenCount || 0);
             }
 
-            return { text: data.text, usage };
+            return { text: data.text, usage, modelType: data.modelType };
         } catch (err: any) {
             clearTimeout(timeoutId);
             if (err.name === 'AbortError') {

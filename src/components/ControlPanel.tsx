@@ -138,7 +138,13 @@ export default function ControlPanel() {
             } else {
                 // Phase 1 실행 — 전체 문맥 + Chapter Map 생성
                 setPipelineStatus(true, 5, "진행중", "전체 문서 맥락 추출 중...");
-                const allText = pagesText.map(p => `[Slide ${p.page}]\n${p.text}`).join('\n\n');
+                let allText = pagesText.map(p => `[Slide ${p.page}]\n${p.text}`).join('\n\n');
+                
+                // [Optimization] 프롬프트 폭발 방지: 텍스트가 너무 길면 핵심 위주로 절삭 (약 15,000자 내외)
+                if (allText.length > 15000) {
+                    console.warn(`[Phase 1] 텍스트가 너무 길어(${allText.length}자) 절삭을 수행합니다.`);
+                    allText = allText.substring(0, 15000) + "\n\n...(이하 생략 - 전체 문맥 파악을 위한 데이터가 충분하여 절삭됨)...";
+                }
 
                 const phase1Prompt = `당신은 최고 수준의 커리큘럼 설계자이자 학술 데이터 분석가입니다. 
 주어진 방대한 슬라이드 텍스트 데이터를 분석하여 전체 강의의 논리적 뼈대와 맥락을 구조화하는 것이 당신의 미션입니다.

@@ -35,7 +35,7 @@ export async function POST(req: Request) {
                         role: "user",
                         content: [
                             { type: "text", text: prompt },
-                            { type: "image_url", image_url: { url: imageUrl } }
+                            { type: "image_url", image_url: { url: imageUrl, detail: "high" } }
                         ]
                     }
                 ],
@@ -61,10 +61,10 @@ export async function POST(req: Request) {
                     parts: [
                         { text: prompt },
                         {
-                            inline_data: {
-                                mime_type: "image/jpeg",
-                                data: image.split(',')[1] || image // base64 부분만 추출
-                            }
+                                inline_data: {
+                                    mime_type: "image/jpeg",
+                                    data: image.split(',')[1] || image
+                                }
                         }
                     ]
                 }],

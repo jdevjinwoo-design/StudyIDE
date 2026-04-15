@@ -32,7 +32,8 @@ export default function AnalysisPanel() {
     const [quizMode, setQuizMode] = useState<'solve'|'report'>('solve');
     const [weaknessReport, setWeaknessReport] = useState('');
     const [isAnalyzingWeakness, setIsAnalyzingWeakness] = useState(false);
-    const [visionRequest, setVisionRequest] = useState('');
+    const [customReanalyzePrompt, setCustomReanalyzePrompt] = useState('');
+    const [isPromptOpen, setIsPromptOpen] = useState(false);
 
     // Auto-scroll effect
     useEffect(() => {
@@ -40,6 +41,11 @@ export default function AnalysisPanel() {
             threadListRef.current.scrollTop = threadListRef.current.scrollHeight;
         }
     }, [slidesData[currentSlideIndex]?.aiThreads, activeTab]);
+
+    useEffect(() => {
+        setCustomReanalyzePrompt('');
+        setIsPromptOpen(false);
+    }, [currentSlideIndex]);
 
     const currentData = slidesData[currentSlideIndex] || {
         status: 'pending',
@@ -53,6 +59,39 @@ export default function AnalysisPanel() {
     };
 
     const isAnalyzed = currentData.status === 'analyzed';
+
+    // Compute default prompt for re-analysis so user can view/edit it
+    const currentIndex = pagesText.findIndex(p => p.page === currentSlideIndex);
+    const slideTranscript = currentData.transcript || '';
+    const globalContext = globalMetadata.overview || '데이터 없음';
+
+    const defaultReanalyzePrompt = `당신은 시각적 복잡성과 학술적 맥락을 통합하여 지식을 직관적으로 해부해 주는 **최고급 학술 도해 해설가**입니다.
+
+[거시적 문맥 흐름도]
+전체 요약: ${globalContext}
+현재 분석 중인 [${currentSlideIndex}번] 슬라이드는 앞뒤 문맥 위에서, 첨부된 시각 정보와 결합하여 심층 분석되어야 합니다.
+
+[분석 및 서술 가이드라인]
+1. 🔍 **시각 데이터의 언어화**: 이미지에 포함된 다이어그램, 데이터 그래프, 알고리즘 구조 등이 있다면 눈에 보이지 않는 상호작용과 핵심 의미를 텍스트로 풀어 명확히 설명하세요.
+2. 🔗 **텍스트와 이미지의 연결**: 슬라이드 원문 텍스트 및 오디오(강의록)가 단순히 이미지를 설명하고 있는지, 아니면 비판/확장하고 있는지 파악하여 기저 원리를 밝히세요.
+3. 📝 **구조화된 테이블 변환**: 정보가 너무 산발적이거나 비교 대조군이 명확하다면 마크다운 테이블(표)로 정리해 시각적 효율성을 극대화하세요.
+4. 🔢 **문제/예제 해설**: 만약 첨부된 캡처본에 연습문제나 수식이 있다면, 문제를 식별하고 풀이 과정을 수학적/논리적 단계별로 아주 상세하게 서술하세요.
+
+[참고 문맥 데이터]
+[현재 슬라이드 원본 추출 텍스트]
+${pagesText[currentIndex]?.text || ''}
+${slideTranscript ? `\n[💥교수님의 강의록 (해설의 절대적 힌트)]\n${slideTranscript}\n` : ''}
+
+[응답 규격 - CRITICAL]
+오직 아래의 단일 JSON 객체 구조만 반환해야 하며, 어떠한 마크다운 백틱(\`\`\`)도 객체를 감싸는 데 사용하지 마십시오.
+내부 summary 필드는 마크다운 헤딩(##), 볼드(**), 테이블, 코트(\`> \`)를 아름답게 조합하여 매우 시각적이고 전문적인 해설로 구성되어야 합니다. 큰따옴표(")는 이스케이프(\\") 처리하세요.
+반드시 아래 JSON 스키마에서 "page" 값은 입력된 숫자에 구애받지 않고 무조건 ${currentSlideIndex} 로 강제 고정하여 반환하십시오. (이미지 내 적힌 페이지 번호 무시)
+
+{
+"page": ${currentSlideIndex},
+"summary": "구조화된 마크다운을 사용한 고품질/고밀도의 텍스트-이미지 결합 심도 분석 해설 리포트",
+"relation": "학습 흐름 속에서의 역할 (간결하게)"
+}`;
 
     // 저장된 퀴즈 데이터 복원
     const savedQuiz = currentData.quiz;
@@ -243,14 +282,8 @@ ${currentData.summary?.substring(0, 1000)}
     /**
      * Step 2: 이미지 기반 상세 분석 (Vision) 구현
      */
-    const handleImageAnalysis = async () => {
+    const handleReanalyzeSlide = async () => {
         if (currentData.isAnalyzingImage || !pdfDoc) return;
-
-        const password = prompt("🔒 이미지 상세 분석을 위해 비밀번호를 입력해주세요:");
-        if (password !== "1134") {
-            alert("❌ 비밀번호가 틀렸습니다.");
-            return;
-        }
 
         updateSlideData(currentSlideIndex, { 
             isAnalyzingImage: true,
@@ -260,7 +293,7 @@ ${currentData.summary?.substring(0, 1000)}
         try {
             // 1. PDF 페이지를 고해상도 이미지(Base64)로 변환
             const page = await pdfDoc.getPage(currentSlideIndex);
-            const viewport = page.getViewport({ scale: 2.0 }); // 고해상도 2배 확대
+            const viewport = page.getViewport({ scale: 2.0 }); 
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
             canvas.height = viewport.height;
@@ -269,58 +302,28 @@ ${currentData.summary?.substring(0, 1000)}
             await page.render({ canvasContext: ctx!, viewport }).promise;
             const base64Image = canvas.toDataURL('image/jpeg', 0.8);
 
-            updateSlideData(currentSlideIndex, { askStatus: '시각적 정보 분석 중 (Vision)...' });
+            updateSlideData(currentSlideIndex, { askStatus: '슬라이드 재분석 진행 중...' });
 
-            // 2. 통합 심층 분석 프롬프트 생성 (Phase 2 로직 이식 + Vision + Custom)
-            const currentIndex = pagesText.findIndex(p => p.page === currentSlideIndex);
+            const currentIndex = pagesText.findIndex((p: any) => p.page === currentSlideIndex);
             const prevSlide = currentIndex > 0 ? pagesText[currentIndex - 1] : null;
             const nextSlide = currentIndex < pagesText.length - 1 ? pagesText[currentIndex + 1] : null;
             const slideTranscript = currentData.transcript || '';
             const globalContext = globalMetadata.overview || '데이터 없음';
             const chapterMapStr = globalMetadata.chapterMap || '[]';
 
-            const basePrompt = `당신은 시각적 복잡성(그래프, 다이어그램, 도표, 알고리즘)과 학술적 맥락을 통합하여 지식을 직관적으로 해부해 주는 **시각 지식 도슨트(도해 해설가)**입니다.
-
-[거시적 문맥 흐름도]
-전체 요약: ${globalContext}
-현재 분석 중인 [${currentSlideIndex}번] 슬라이드는 앞뒤 문맥 위에서, 첨부된 시각 정보와 결합하여 심층 분석되어야 합니다.
-
-[시각 정보 분석 및 서술 가이드라인]
-1. 🔍 **시각 데이터의 언어화**: 이미지에 포함된 다이어그램, 데이터 그래프, 알고리즘 구조 등이 있다면 눈에 보이지 않는 상호작용과 핵심 의미를 텍스트로 풀어 명확히 설명하세요.
-2. 🔗 **텍스트와 이미지의 연결**: 슬라이드 원문 텍스트 및 오디오(강의록)가 단순히 이미지를 설명하고 있는지, 아니면 비판/확장하고 있는지 파악하여 기저 원리를 밝히세요.
-3. 📝 **구조화된 테이블 변환**: 정보가 너무 산발적이거나 비교 대조군이 명확하다면, 내용을 억지로 줄글로 쓰지 말고 **마크다운 테이블(표)**로 정리해 시각적 효율성을 극대화하세요.
-4. 🔢 **문제/예제 해설**: 만약 첨부된 슬라이드 이미지에 연습문제나 수식이 캡처되어 있다면, 문제를 식별하고 풀이 과정을 수학적/논리적 단계별로 아주 상세하게 서술하세요.
-
-[참고 문맥 데이터]
-[현재 슬라이드 ${currentSlideIndex} 원본 추출 텍스트]
-${pagesText[currentIndex]?.text || ''}
-${slideTranscript ? `\n[💥교수님의 강의록 (이미지 해설의 힌트)]\n${slideTranscript}\n` : ''}
-
-[응답 규격 - CRITICAL]
-오직 아래의 단일 JSON 객체 구조만 반환해야 하며, 어떠한 마크다운 백틱(\`\`\`)도 객체를 감싸는 데 사용하지 마십시오.
-내부 summary 필드는 마크다운 헤딩(##), 볼드(**), 테이블, 코트(\`> \`)를 아름답게 조합하여 매우 시각적이고 전문적인 해설로 구성되어야 합니다. 또한 큰따옴표(")를 JSON 내부에 사용할 때는 반드시 이스케이프(\\") 처리하세요.
-
-{
-"page": ${currentSlideIndex},
-"summary": "구조화된 마크다운을 사용한 고품질/고밀도의 텍스트-이미지 결합 심도 분석 해설 리포트",
-"relation": "이 슬라이드의 시각적 자료가 학습 흐름 속에서 차지하는 역할과 중요도 (간결하게)"
-}`;
-
-            const visionPrompt = visionRequest.trim() 
-                ? `[사용자 특별 요청 사항: "${visionRequest}"]\n\n위 사용자 요청 사항을 분석의 최우선 순위(우대 조건)로 삼아 다음 미션을 철저히 수행하십시오.\n\n${basePrompt}`
-                : basePrompt;
+            const finalPrompt = customReanalyzePrompt.trim() !== '' ? customReanalyzePrompt : defaultReanalyzePrompt;
 
             const response = await fetch('/api/generate/vision', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ 
-                    prompt: visionPrompt, 
+                    prompt: finalPrompt, 
                     image: base64Image,
                     customKey: useSlideStore.getState().apiKey
                 })
             });
 
-            if (!response.ok) throw new Error("Vision 분석 API 호출 실패");
+            if (!response.ok) throw new Error("분석 API 호출 실패");
 
             const data = await response.json();
             const rawText = data.text;
@@ -331,7 +334,7 @@ ${slideTranscript ? `\n[💥교수님의 강의록 (이미지 해설의 힌트)]
                 result = JSON.parse(cleaned);
             } catch (parseErr: any) {
                 console.error("JSON Parse Error Trace:", parseErr, rawText);
-                addLog('error', `AI 응답 파싱 실패 (JSON 구조 오류). 강제 복구 시도 중...`, { raw: rawText });
+                addLog('error', `AI 응답 파싱 실패 (JSON 오류). 강제 복구 시도...`, { raw: rawText });
                 
                 try {
                     const summaryMatch = rawText.match(/"summary"\s*:\s*"([\s\S]*?)"\s*,\s*"relation"/);
@@ -350,10 +353,9 @@ ${slideTranscript ? `\n[💥교수님의 강의록 (이미지 해설의 힌트)]
                         throw new Error("정규식 복구 실패");
                     }
                 } catch(recoveryErr) {
-                    // 파싱 실패 시 텍스트만이라도 summary에 저장하는 폴백
                     updateSlideData(currentSlideIndex, { 
                         summary: rawText,
-                        status: 'analyzed', // 일단 분석된 것으로 처리
+                        status: 'analyzed',
                         isAnalyzingImage: false,
                         askStatus: ''
                     });
@@ -361,28 +363,33 @@ ${slideTranscript ? `\n[💥교수님의 강의록 (이미지 해설의 힌트)]
                 }
             }
 
-            const visionSummary = result.summary;
+            // force slide index just in case AI still hallucinates
+            result.page = currentSlideIndex;
+
             const usage = data.usage;
 
-            // 3. 결과 저장 (메인 summary 업데이트 및 상태 변경)
+            // [Optimization] 원문이 너무 길면 절삭하여 저장 (프롬프트 오염 방지)
+            const safeSummary = (result.summary || rawText || "").length > 8000
+                ? (result.summary || rawText || "").substring(0, 8000) + "\n\n...(이하 생략 - 데이터 보호를 위해 절삭됨)..."
+                : (result.summary || rawText || "");
+
             updateSlideData(currentSlideIndex, { 
-                summary: visionSummary,
-                relation: result.relation,
+                summary: safeSummary,
+                relation: result.relation || "",
                 status: 'analyzed',
                 isAnalyzingImage: false,
                 askStatus: '',
                 input_tokens: usage?.promptTokenCount,
                 output_tokens: usage?.candidatesTokenCount,
                 modelType: data.modelType,
-                request: { type: 'vision_detailed_request', prompt: visionPrompt, image: "(omitted)" },
+                request: { type: 'slide_detail', prompt: finalPrompt, image: "(omitted)" },
                 response: result
             });
-            setVisionRequest(''); 
 
-            alert("✅ 이미지 분석이 완료되었습니다. 이제 Q&A에서 이 정보를 활용할 수 있습니다.");
+            alert("✅ 슬라이드 재분석이 완료되었습니다.");
 
         } catch (error: any) {
-            console.error("이미지 분석 실패:", error);
+            console.error("재분석 실패:", error);
             alert(`⚠️ 분석 실패: ${error.message}`);
             updateSlideData(currentSlideIndex, { isAnalyzingImage: false, askStatus: '' });
         }
@@ -434,13 +441,19 @@ ${slideTranscript ? `\n[💥교수님의 강의록 (이미지 해설의 힌트)]
                 }
             }
 
+            const safeSummary = (currentData.summary || "").length > 8000 
+                ? (currentData.summary || "").substring(0, 8000) + "...(이하 생략)" 
+                : currentData.summary;
+            const safeTranscript = (currentData.transcript || "").length > 8000
+                ? (currentData.transcript || "").substring(0, 8000) + "...(이하 생략)"
+                : currentData.transcript;
             const contextPrompt = `당신은 전 세계 최고의 전문 지식을 갖춘 '1:1 맞춤형 학술 AI 조교'입니다.
 현재 사용자(학습자)는 제공된 [강의 분석 슬라이드 자료]를 공부하다가 질문을 던졌습니다.
 
 [학습 자료 컨텍스트 (슬라이드 ${slideIndex})]
-- 텍스트 딥 요약: ${currentData.summary}
+- 텍스트 딥 요약: ${safeSummary}
 ${currentData.relation ? `- 슬라이드 간 관계 및 맥락: ${currentData.relation}` : ''}
-${currentData.transcript ? `- 🎤 교수님 강의록 (매우 중요): ${currentData.transcript}` : ''}
+${safeTranscript ? `- 🎤 교수님 강의록 (매우 중요): ${safeTranscript}` : ''}
 ${historyContext ? `\n[대화 진행 맥락]\n${historyContext}\n` : ''}
 
 [사용자의 질문]
@@ -638,68 +651,61 @@ ${imageBase64 ? '* ⚠️ 이미지 데이터가 같이 첨부되었으니 질�
                                     className="w-full min-h-[150px] p-4 rounded-xl border border-slate-200 bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all resize-y text-sm text-slate-700 shadow-sm leading-relaxed"
                                 />
 
-                                {/* Step 2: 이미지 분석 결과 및 버튼 */}
-                                <div className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl relative overflow-hidden">
-                                    <div className="flex flex-col space-y-3 mb-4">
-                                        <div className="flex justify-between items-center">
+                                {/* Step 2: 슬라이드 재분석 및 프롬프트 에디터 */}
+                                <div className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl relative overflow-hidden shadow-sm">
+                                    <div className="flex flex-col space-y-3">
+                                        <div className="flex justify-between items-center bg-white p-2 rounded-lg border border-slate-100 shadow-sm">
                                             <h5 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center">
-                                                <i className="fa-solid fa-eye mr-2"></i> 시각적 분석 데이터 (Vision)
+                                                <i className="fa-solid fa-rotate-right mr-2 text-indigo-500"></i> 슬라이드 재분석 (이미지 지능 분석)
                                             </h5>
-                                            {!currentData.imageOverview && (
-                                                <button 
-                                                    onClick={handleImageAnalysis}
-                                                    disabled={currentData.isAnalyzingImage}
-                                                    className="text-[10px] bg-indigo-600 text-white px-3 py-1.5 rounded-lg font-bold shadow-sm hover:bg-indigo-700 transition-colors flex items-center disabled:opacity-50"
-                                                >
-                                                    {currentData.isAnalyzingImage ? (
-                                                        <i className="fa-solid fa-spinner fa-spin mr-1"></i>
-                                                    ) : (
-                                                        <i className="fa-solid fa-wand-magic-sparkles mr-1"></i>
-                                                    )}
-                                                    이미지 상세 분석 요청
-                                                </button>
-                                            )}
-                                        </div>
-
-                                        {!currentData.imageOverview && (
-                                            <div className="relative">
-                                                <input 
-                                                    type="text"
-                                                    value={visionRequest}
-                                                    onChange={(e) => setVisionRequest(e.target.value)}
-                                                    placeholder="질문이나 특별 분석 요청 (예: 도표를 표로 정리해줘)"
-                                                    className="w-full bg-white border border-slate-200 rounded-lg py-2.5 px-3.5 text-[12px] text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none transition-all pr-12 shadow-sm"
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Enter' && !currentData.isAnalyzingImage) handleImageAnalysis();
-                                                    }}
-                                                />
-                                                <div className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-300 font-bold uppercase">Prompt</div>
-                                            </div>
-                                        )}
-                                    </div>
-                                    
-                                    {currentData.imageOverview ? (
-                                        <div className="text-[13px] text-slate-600 leading-relaxed font-medium">
-                                            {currentData.imageOverview}
                                             <button 
-                                                onClick={() => { if(confirm("재분석 하시겠습니까?")) handleImageAnalysis(); }}
-                                                className="block mt-2 text-[10px] text-indigo-500 font-bold hover:underline"
+                                                onClick={handleReanalyzeSlide}
+                                                disabled={currentData.isAnalyzingImage}
+                                                className="text-[10px] bg-slate-900 text-white px-4 py-2 rounded-lg font-bold shadow-md hover:bg-slate-800 transition-all flex items-center disabled:opacity-50 disabled:grayscale"
                                             >
-                                                이미지 다시 분석하기
+                                                {currentData.isAnalyzingImage ? (
+                                                    <i className="fa-solid fa-spinner fa-spin mr-1.5"></i>
+                                                ) : (
+                                                    <i className="fa-solid fa-wand-magic-sparkles mr-1.5 text-blue-400"></i>
+                                                )}
+                                                이 슬라이드 재분석
                                             </button>
                                         </div>
-                                    ) : (
-                                        <p className="text-[12px] text-slate-400 italic">
-                                            표, 그래프 등 시각적 요소가 많은 슬라이드인가요? <br/>
-                                            Gemini Vision을 사용하여 이미지를 정밀 분석해보세요.
-                                        </p>
-                                    )}
+
+                                        <details 
+                                            className="group border border-slate-200 rounded-lg p-2 bg-white cursor-pointer"
+                                            open={isPromptOpen}
+                                            onToggle={(e) => setIsPromptOpen((e.target as HTMLDetailsElement).open)}
+                                        >
+                                            <summary className="text-[11px] font-bold text-slate-600 flex items-center hover:text-indigo-600 outline-none list-none select-none">
+                                                <i className={`fa-solid fa-chevron-right mr-2 text-[8px] transition-transform ${isPromptOpen ? 'rotate-90' : ''}`}></i>
+                                                <i className="fa-solid fa-code mr-1.5 text-slate-400"></i>
+                                                전송 프롬프트 수정 (고급 설정)
+                                            </summary>
+                                            <div className="mt-3 pt-3 border-t border-slate-100 cursor-auto">
+                                                <p className="text-[10px] text-slate-400 mb-2 leading-tight bg-slate-50 p-2 rounded border border-slate-100">
+                                                    <i className="fa-solid fa-circle-info mr-1 text-blue-400"></i>
+                                                    AI에게 전달되는 로우(Raw) 프롬프트입니다. 원하는 분석 명령이나 서술 형식을 직접 수정하고 <strong>[이 슬라이드 재분석]</strong> 버튼을 누르세요.
+                                                </p>
+                                                <textarea
+                                                    value={customReanalyzePrompt || defaultReanalyzePrompt}
+                                                    onChange={(e) => setCustomReanalyzePrompt(e.target.value)}
+                                                    className="w-full min-h-[300px] p-3 text-[10px] sm:text-[11px] bg-slate-50 border border-slate-200 rounded-md font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-400 focus:border-indigo-400 focus:bg-white transition-all resize-y shadow-inner leading-relaxed"
+                                                    spellCheck="false"
+                                                />
+                                            </div>
+                                        </details>
+                                    </div>
                                     
                                     {currentData.isAnalyzingImage && (
-                                        <div className="absolute inset-0 bg-white/80 flex items-center justify-center backdrop-blur-[1px] animate-in fade-in">
+                                        <div className="absolute inset-0 bg-white/90 flex flex-col items-center justify-center backdrop-blur-[2px] animate-in fade-in duration-300 z-10">
                                             <div className="flex flex-col items-center">
-                                                <div style={{ border: '2px solid #e2e8f0', borderTop: '2px solid #6366f1', borderRadius: '50%', width: '18px', height: '18px', animation: 'spin 1s linear infinite' }}></div>
-                                                <p className="text-[10px] text-indigo-600 font-bold mt-2">{currentData.askStatus}</p>
+                                                <div className="relative mb-3">
+                                                    <div className="w-10 h-10 border-2 border-indigo-100 rounded-full"></div>
+                                                    <div className="absolute top-0 w-10 h-10 border-2 border-indigo-500 rounded-full border-t-transparent animate-spin"></div>
+                                                </div>
+                                                <p className="text-[11px] text-indigo-600 font-bold tracking-tight">{currentData.askStatus}</p>
+                                                <p className="text-[9px] text-slate-400 mt-1 animate-pulse">잠시만 기다려주세요...</p>
                                             </div>
                                         </div>
                                     )}

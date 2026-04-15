@@ -34,7 +34,7 @@ export async function POST(req: Request) {
                     role: "user",
                     content: [
                         { type: "text", text: prompt },
-                        { type: "image_url", image_url: { url: `data:image/jpeg;base64,${imageBase64}` } }
+                        { type: "image_url", image_url: { url: `data:image/jpeg;base64,${imageBase64}`, detail: "high" } }
                     ]
                 });
             } else {
@@ -63,8 +63,8 @@ export async function POST(req: Request) {
             const parts: any[] = [];
             if (imageBase64) {
                 parts.push({
-                    inlineData: {
-                        mimeType: "image/jpeg",
+                    inline_data: {
+                        mime_type: "image/jpeg",
                         data: imageBase64
                     }
                 });

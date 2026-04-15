@@ -192,7 +192,7 @@ class ApiQueueManager {
         const sessionOutputCost = this.totalOutputTokens * rateOutput * exchangeRate;
         const sessionTotal = sessionInputCost + sessionOutputCost;
 
-        console.group("%c💰 Gemini AI 비용 레포트", "color: #00ff00; font-weight: bold; border-left: 4px solid #00ff00; padding: 2px 10px;");
+        console.group("%c💰 AI 비용 레포트", "color: #00ff00; font-weight: bold; border-left: 4px solid #00ff00; padding: 2px 10px;");
         console.log(`[이번 요청] %cInput: ${input.toLocaleString()} %c/ %cOutput: ${output.toLocaleString()}`, "color: #44aaff", "color: #888", "color: #ffaaff");
         console.log(`[이번 비용] %c약 ${currentTotal.toFixed(2)}원`, "color: #00ff00; font-weight: bold;");
         console.log(`[세션 누적] Input: ${this.totalInputTokens.toLocaleString()} / Output: ${this.totalOutputTokens.toLocaleString()}`);

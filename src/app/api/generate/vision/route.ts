@@ -9,10 +9,10 @@ export async function POST(req: Request) {
     try {
         const body = await req.json();
         const { prompt, image, customKey } = body;
-        
+
         const modelToUse = AI_MODELS.VISION;
         const isGPT = modelToUse.startsWith('gpt');
-        
+
         let apiKey = customKey;
         if (!apiKey) {
             apiKey = isGPT ? process.env.OPENAI_API_KEY : process.env.GEMINI_API_KEY;
@@ -26,45 +26,48 @@ export async function POST(req: Request) {
             const openai = new OpenAI({ apiKey });
             // Ensure proper base64 format without prefix if it already has one, or add it if missing.
             // But the payload likely has "data:image/jpeg;base64,...", so let's guarantee it's passed right.
-            const imageUrl = image.startsWith('data:') ? image : `data:image/jpeg;base64,${image}`;
+            const cleanBase64 = image.includes(',') ? image.split(',')[1] : image;
+            console.log(cleanBase64);
 
-            const response = await openai.chat.completions.create({
+            const response = await openai.responses.create({
                 model: modelToUse,
-                messages: [
+                input: [
                     {
                         role: "user",
                         content: [
-                            { type: "text", text: prompt },
-                            { type: "image_url", image_url: { url: imageUrl, detail: "high" } }
+                            { type: "input_image", image_base64: cleanBase64 } as any,
+                            { type: "input_text", text: prompt }
                         ]
                     }
                 ],
-                max_tokens: 1024,
+                max_output_tokens: 1024,
                 temperature: 0.4,
                 top_p: 0.8
             });
 
-            return NextResponse.json({ 
-                text: response.choices[0]?.message?.content || "", 
+            const text = response.output_text || "";
+
+            return NextResponse.json({
+                text,
                 usage: {
-                   promptTokenCount: response.usage?.prompt_tokens || 0,
-                   candidatesTokenCount: response.usage?.completion_tokens || 0,
-                   totalTokenCount: response.usage?.total_tokens || 0
+                    promptTokenCount: response.usage?.input_tokens || 0,
+                    candidatesTokenCount: response.usage?.output_tokens || 0,
+                    totalTokenCount: response.usage?.total_tokens || 0
                 },
                 modelType: MODEL_TYPES['gpt-4o-mini']
             });
         } else {
             const url = `${GOOGLE_API_BASE_URL}/${modelToUse}:generateContent?key=${apiKey}`;
-            
+
             const payload = {
                 contents: [{
                     parts: [
                         { text: prompt },
                         {
-                                inline_data: {
-                                    mime_type: "image/jpeg",
-                                    data: image.split(',')[1] || image
-                                }
+                            inline_data: {
+                                mime_type: "image/jpeg",
+                                data: image.split(',')[1] || image
+                            }
                         }
                     ]
                 }],
@@ -91,11 +94,11 @@ export async function POST(req: Request) {
 
             const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
             if (!text) {
-                 return NextResponse.json({ error: "Empty candidate text" }, { status: 500 });
+                return NextResponse.json({ error: "Empty candidate text" }, { status: 500 });
             }
-            
-            return NextResponse.json({ 
-                text, 
+
+            return NextResponse.json({
+                text,
                 usage: data.usageMetadata,
                 modelType: MODEL_TYPES['gemini-1.5-flash-001']
             });

@@ -83,7 +83,7 @@ export default function ControlPanel() {
         }
 
         const sData = useSlideStore.getState().slidesData;
-        const currentMode = 'lite'; // useSlideStore.getState().analysisMode;
+        const currentMode = 'lite' as string; // useSlideStore.getState().analysisMode;
         const pendingSlides = pagesText.filter(p => sData[p.page]?.status !== 'analyzed');
 
         if (pendingSlides.length === 0) {
@@ -124,7 +124,7 @@ export default function ControlPanel() {
             const existingChapterMap = useSlideStore.getState().globalMetadata.chapterMap;
             let globalContext: string = "";
             let chapterMapStr: string = "";
-            const currentMode = 'lite'; //useSlideStore.getState().analysisMode;
+            const currentMode = 'lite' as string; //useSlideStore.getState().analysisMode;
 
             if (currentMode === 'lite') {
                 logger.info("Phase 1 스킵: Lite (이미지 분석) 모드 작동 중");

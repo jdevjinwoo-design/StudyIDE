@@ -156,6 +156,36 @@ export async function saveSlideData(id: string, page: number, data: any) {
   const { error } = await supabase.from('slides').upsert(upsertPayload, { onConflict: 'project_id, slide_number' });
   if (!error) {
     await touchUpdate(id);
+    
+    // AI Logging (vision or qna or global)
+    // Identify operation type based on data.request.type
+    if (data.request && data.modelType) {
+        const logData = {
+           project_id: id,
+           slide_number: page,
+           model_type: data.modelType,
+           input_tokens: data.input_tokens || 0,
+           output_tokens: data.output_tokens || 0,
+           prompt: typeof data.request === 'string' ? data.request : JSON.stringify(data.request),
+           response: typeof data.response === 'string' ? data.response : JSON.stringify(data.response)
+        };
+
+        if (data.request.type === 'vision_detailed_request' || data.request.type === 'slide_detail') {
+           await insertAiLogSlide(logData);
+        } else if (data.request.type === 'qna_request' || data.request.type === 'thread') {
+           await insertAiLogQna(logData);
+        } else if (data.request.type === 'global_analysis' || data.request.type === 'quiz_generation') {
+           await insertAiLogGlobal({
+               project_id: id,
+               model_type: logData.model_type,
+               input_tokens: logData.input_tokens,
+               output_tokens: logData.output_tokens,
+               prompt: logData.prompt,
+               response: logData.response
+           });
+        }
+    }
+
   } else {
     console.error("Slide data save error:", error);
   }
@@ -202,3 +232,23 @@ export async function saveProjectPagesText(id: string, pagesText: any[]) {
     await supabase.from('projects').update({ settings }).eq('id', id);
   }
 }
+
+// ============================================
+// AI Log Insert Actions
+// ============================================
+
+export async function insertAiLogGlobal(data: { project_id: string; model_type: number; input_tokens: number; output_tokens: number; prompt: string; response: string; }) {
+  const { error } = await supabase.from('ai_logs_global').insert(data);
+  if (error) console.error("Global AI Log save error:", error);
+}
+
+export async function insertAiLogQna(data: { project_id: string; slide_number: number; model_type: number; input_tokens: number; output_tokens: number; prompt: string; response: string; }) {
+  const { error } = await supabase.from('ai_logs_qna').insert(data);
+  if (error) console.error("QnA AI Log save error:", error);
+}
+
+export async function insertAiLogSlide(data: { project_id: string; slide_number: number; model_type: number; input_tokens: number; output_tokens: number; prompt: string; response: string; }) {
+  const { error } = await supabase.from('ai_logs_slide_detail').insert(data);
+  if (error) console.error("Slide Detail AI Log save error:", error);
+}
+

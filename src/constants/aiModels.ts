@@ -4,16 +4,29 @@
 
 export const AI_MODELS = {
     // 일반 분석 (Phase 1, 2)
-    ANALYSIS: "gemini-3-flash-preview",
-    
+    ANALYSIS: "gpt-4o-mini",
+
     // QnA 스트리밍
-    QNA: "gemini-3-flash-preview",
-    
+    QNA: "gpt-4o-mini",
+
     // 이미지 기반 Vision 분석
-    VISION: "gemini-3-flash-preview",
-    
+    VISION: "gpt-4o-mini",
+
     // 퀴즈 생성 등 기타 작업
-    QUIZ: "gemini-3-flash-preview"
+    QUIZ: "gpt-4o-mini"
 };
 
-export const API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+/**
+ * AI 모델 숫자 매핑 (DB의 model_type 저장용)
+ * 1: gpt-4o-mini
+ * 2: gemini-3-flash / gemini 시리즈
+ * 3: claud-3 시리즈 등
+ */
+export const MODEL_TYPES = {
+    'gpt-4o-mini': 1,
+    'gemini-1.5-flash-001': 2,
+    'gemini-3-flash-preview': 2,
+};
+
+export const GOOGLE_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+

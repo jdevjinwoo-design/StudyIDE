@@ -40,7 +40,6 @@ export interface SlideData {
   isAnalyzingImage?: boolean;  // 이미지 분석 진행 중 여부
   input_tokens?: number;
   output_tokens?: number;
-  modelType?: number;
   request?: any;
   response?: any;
 }

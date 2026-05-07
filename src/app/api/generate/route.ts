@@ -48,11 +48,7 @@ export async function POST(req: Request) {
 
             return NextResponse.json({ 
                 text: response.choices[0]?.message?.content || "", 
-                usage: {
-                   promptTokenCount: response.usage?.prompt_tokens || 0,
-                   candidatesTokenCount: response.usage?.completion_tokens || 0,
-                   totalTokenCount: response.usage?.total_tokens || 0
-                },
+                usage: response.usage,
                 modelType: MODEL_TYPES['gpt-4o-mini']
             });
 

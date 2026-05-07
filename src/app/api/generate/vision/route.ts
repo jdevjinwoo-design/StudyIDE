@@ -49,11 +49,7 @@ export async function POST(req: Request) {
 
             return NextResponse.json({
                 text,
-                usage: {
-                    promptTokenCount: response.usage?.input_tokens || 0,
-                    candidatesTokenCount: response.usage?.output_tokens || 0,
-                    totalTokenCount: response.usage?.total_tokens || 0
-                },
+                usage: response.usage,
                 modelType: MODEL_TYPES['gpt-4o-mini']
             });
         } else {

@@ -76,6 +76,7 @@ export default function AnalysisPanel() {
 2. 🔗 **텍스트와 이미지의 연결**: 슬라이드 원문 텍스트 및 오디오(강의록)가 단순히 이미지를 설명하고 있는지, 아니면 비판/확장하고 있는지 파악하여 기저 원리를 밝히세요.
 3. 📝 **구조화된 테이블 변환**: 정보가 너무 산발적이거나 비교 대조군이 명확하다면 마크다운 테이블(표)로 정리해 시각적 효율성을 극대화하세요.
 4. 🔢 **문제/예제 해설**: 만약 첨부된 캡처본에 연습문제나 수식이 있다면, 문제를 식별하고 풀이 과정을 수학적/논리적 단계별로 아주 상세하게 서술하세요.
+5. 🎯 **핵심 메시지와 의의**: 그래서 이 슬라이드가 궁극적으로 전달하고자 하는 '핵심 메시지(하고자 하는 말)'가 무엇인지, 그리고 전체 학습 흐름에서 가지는 '의의(Significance)'를 명확히 짚어주세요.
 
 [참고 문맥 데이터]
 [현재 슬라이드 원본 추출 텍스트]
@@ -171,10 +172,15 @@ ${userReq}
             setQuizGenStatus('');
 
             // 퀴즈 로깅 전달 (ai_logs_global 트리거)
+            const modelType = quizResult.modelType || 1;
+            const isGpt = modelType === 1;
+            const input_tokens = isGpt ? quizResult.usage?.prompt_tokens : quizResult.usage?.promptTokenCount;
+            const output_tokens = isGpt ? quizResult.usage?.completion_tokens : quizResult.usage?.candidatesTokenCount;
+
             updateSlideData(currentSlideIndex, {
-                input_tokens: quizResult.usage?.promptTokenCount || 0,
-                output_tokens: quizResult.usage?.candidatesTokenCount || 0,
-                modelType: quizResult.modelType || 1,
+                input_tokens: input_tokens || 0,
+                output_tokens: output_tokens || 0,
+                modelType: modelType,
                 request: { type: 'quiz_generation', prompt: quizPrompt },
                 response: res
             });
@@ -367,6 +373,10 @@ ${currentData.summary?.substring(0, 1000)}
             result.page = currentSlideIndex;
 
             const usage = data.usage;
+            const modelType = data.modelType || 1;
+            const isGpt = modelType === 1;
+            const input_tokens = isGpt ? usage?.prompt_tokens : usage?.promptTokenCount;
+            const output_tokens = isGpt ? usage?.completion_tokens : usage?.candidatesTokenCount;
 
             // [Optimization] 원문이 너무 길면 절삭하여 저장 (프롬프트 오염 방지)
             const safeSummary = (result.summary || rawText || "").length > 8000
@@ -379,9 +389,9 @@ ${currentData.summary?.substring(0, 1000)}
                 status: 'analyzed',
                 isAnalyzingImage: false,
                 askStatus: '',
-                input_tokens: usage?.promptTokenCount,
-                output_tokens: usage?.candidatesTokenCount,
-                modelType: data.modelType,
+                input_tokens: input_tokens || 0,
+                output_tokens: output_tokens || 0,
+                modelType: modelType,
                 request: { type: 'slide_detail', prompt: finalPrompt, image: "(omitted)" },
                 response: result
             });

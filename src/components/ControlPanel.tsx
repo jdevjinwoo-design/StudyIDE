@@ -12,7 +12,8 @@ export default function ControlPanel() {
         pdfDoc, totalPages, pagesText, apiKey, setApiKey, slidesData, globalMetadata,
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
         setPipelineStatus, setGlobalOverview, updateSlideData, activeProjectId,
-        hasSourceTranscript, setHasSourceTranscript, analysisMode, setAnalysisMode
+        hasSourceTranscript, setHasSourceTranscript, analysisMode, setAnalysisMode,
+        targetLanguage, setTargetLanguage
     } = useSlideStore();
 
     const [isExporting, setIsExporting] = useState(false);
@@ -148,6 +149,7 @@ export default function ControlPanel() {
 
 [응답 규격 - CRITICAL]
 오직 아래 스키마의 순수 JSON 본체만 반환하십시오. 마크다운 백틱 금지.
+출력되는 모든 "globalContext"와 "core_concept" 및 기타 설명 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
 {
 "globalContext": "여기에 전체 구조 관통 3문장 요약",
 "chapters": [
@@ -223,6 +225,7 @@ export default function ControlPanel() {
 
 [응답 규격 - CRITICAL]
 오직 아래의 단일 JSON 객체 구조만 반환하십시오.
+출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
 {
 "page": ${slideObj.page},
 "summary": "반드시 구조화된 마크다운(제목, 글머리 기호, 굵은 글씨, 하이라이트 등)을 사용하여 가독성 높게 작성된 슬라이드 핵심 요약 및 문제 풀이",
@@ -261,6 +264,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
 
 [응답 규격 - CRITICAL]
 오직 아래의 단일 JSON 객체 구조만 반환하십시오.
+출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
 {
 "page": ${slideObj.page},
 "summary": "반드시 구조화된 마크다운(## 제목, - 글머리 기호, **굵은 글씨**, > 인용구 등)을 사용하여 가독성 높게 작성된 심층 분석 텍스트 (추가 개념 필요 시 하단에 별도 섹션 포함)",
@@ -518,6 +522,25 @@ ${slideFullData}`;
                     )}
                     {isExporting ? "리포트 생성 중..." : "PDF 통합 학습 리포트 내보내기"}
                 </button>
+
+                <div className="flex items-center justify-between mb-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                    <span className="text-xs font-bold text-slate-600 flex items-center">
+                        <i className="fa-solid fa-language text-emerald-500 mr-2"></i>
+                        AI 출력 언어 설정
+                    </span>
+                    <select
+                        value={targetLanguage}
+                        onChange={(e) => setTargetLanguage(e.target.value)}
+                        disabled={isPipelineRunning}
+                        className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50"
+                    >
+                        <option value="한국어">한국어</option>
+                        <option value="영어">영어 (English)</option>
+                        <option value="몽골어">몽골어 (Монгол)</option>
+                        <option value="카자흐어">카자흐어 (Қазақша)</option>
+                        <option value="중국어">중국어 (中文)</option>
+                    </select>
+                </div>
 
                 <div className="flex items-center justify-between mb-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
                     <span className="text-xs font-bold text-slate-600 flex items-center">

@@ -69,6 +69,8 @@ interface SlideStore {
   apiKey: string;
   analysisMode: 'deep' | 'lite';
   setAnalysisMode: (mode: 'deep' | 'lite') => void;
+  targetLanguage: string;
+  setTargetLanguage: (lang: string) => void;
   apiLogs: any[];
   addApiLog: (log: any) => void;
   clearApiLogs: () => void;
@@ -111,8 +113,10 @@ export const useSlideStore = create<SlideStore>((set) => ({
   pipelineStatusTitle: "대기중",
   pipelineStatusDetail: "대기 중",
   apiKey: "",
-  analysisMode: 'deep',
-  setAnalysisMode: (mode) => set({ analysisMode: mode }),
+  analysisMode: 'lite',
+  setAnalysisMode: (mode) => {},
+  targetLanguage: '한국어',
+  setTargetLanguage: (lang) => set({ targetLanguage: lang }),
   apiLogs: [],
   addApiLog: (log) => set((state) => ({ apiLogs: [...state.apiLogs, { ...log, timestamp: new Date().toISOString() }] })),
   clearApiLogs: () => set({ apiLogs: [] }),

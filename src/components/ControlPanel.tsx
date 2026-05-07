@@ -124,6 +124,7 @@ export default function ControlPanel() {
             const existingChapterMap = useSlideStore.getState().globalMetadata.chapterMap;
             let globalContext: string = "";
             let chapterMapStr: string = "";
+
             const currentMode = 'lite' as string; //useSlideStore.getState().analysisMode;
 
             if (currentMode === 'lite') {

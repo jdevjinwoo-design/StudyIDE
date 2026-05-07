@@ -83,7 +83,7 @@ export default function ControlPanel() {
         }
 
         const sData = useSlideStore.getState().slidesData;
-        const currentMode = useSlideStore.getState().analysisMode;
+        const currentMode = 'lite' as string; // useSlideStore.getState().analysisMode;
         const pendingSlides = pagesText.filter(p => sData[p.page]?.status !== 'analyzed');
 
         if (pendingSlides.length === 0) {
@@ -106,12 +106,12 @@ export default function ControlPanel() {
             }
         }
 
-        const estimatedCost = currentMode === 'lite' 
-            ? Math.ceil(pendingSlides.length * 1.8) 
+        const estimatedCost = currentMode === 'lite'
+            ? Math.ceil(pendingSlides.length * 1.8)
             : Math.ceil(pendingSlides.length * 2.0);
 
         const confirmMsg = `총 ${pendingSlides.length}장의 미분석 슬라이드를 분석합니다.\n[${currentMode === 'lite' ? '경제형 이미지 분석' : '프리미엄 텍스트 분석'} 모드]\n\n예상 API 청구 비용: 약 ${estimatedCost}원 (Gemini 3.0 Flash Preview 기준)\n\n파이프라인을 가동하시겠습니까?`;
-        
+
         if (!confirm(confirmMsg)) {
             logger.info("파이프라인 가동이 취소되었습니다.");
             return;
@@ -124,7 +124,7 @@ export default function ControlPanel() {
             const existingChapterMap = useSlideStore.getState().globalMetadata.chapterMap;
             let globalContext: string = "";
             let chapterMapStr: string = "";
-            const currentMode = useSlideStore.getState().analysisMode;
+            const currentMode = 'lite' as string; // useSlideStore.getState().analysisMode;
 
             if (currentMode === 'lite') {
                 logger.info("Phase 1 스킵: Lite (이미지 분석) 모드 작동 중");
@@ -229,8 +229,8 @@ export default function ControlPanel() {
 "relation": "핵심 개념 키워드 나열"
 }`;
                 } else {
-                    const contextPart = sharedCacheName 
-                        ? "" 
+                    const contextPart = sharedCacheName
+                        ? ""
                         : `[거시적 문맥 (목차 지도)]\n전체 요약: ${globalContext}\n전체 목차 흐름도(Chapter Map):\n${chapterMapStr}\n`;
 
                     phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하고 교수님의 강의 의도를 분석하는 학습 보조 엔진입니다. 
@@ -297,11 +297,11 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                         const rawText = result.text;
                         const summaryMatch = rawText.match(/"summary"\s*:\s*"([\s\S]*?)"\s*,\s*"relation"/);
                         const relationMatch = rawText.match(/"relation"\s*:\s*"([\s\S]*?)"/);
-                        
+
                         if (summaryMatch && relationMatch) {
                             const recoveredSummary = summaryMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
                             const recoveredRelation = relationMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
-                            
+
                             updateSlideData(slideObj.page, {
                                 status: 'analyzed',
                                 summary: recoveredSummary,
@@ -371,7 +371,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                         })
                         .catch(e => console.error("Transcript upload failed:", e));
                 }
-                
+
                 // 2. AI 매핑 시작
                 await runTranscriptMapping(text);
             }
@@ -473,7 +473,7 @@ ${slideFullData}`;
                 <div className="bg-white p-3 rounded-xl border border-slate-200 mt-2 relative">
                     <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span className="flex items-center">
-                           <i className="fa-solid fa-microphone-lines mr-1.5 text-green-600"></i>교수 강의록(대본) 자동 매핑
+                            <i className="fa-solid fa-microphone-lines mr-1.5 text-green-600"></i>교수 강의록(대본) 자동 매핑
                         </span>
                         {hasSourceTranscript && (
                             <span className="text-[9px] bg-green-100 text-green-700 px-1.5 py-0.5 rounded-md border border-green-200 flex items-center">

@@ -7,9 +7,12 @@ const CONFIG = {
 export interface AiResponse {
     text: string;
     usage?: {
-        promptTokenCount: number;
-        candidatesTokenCount: number;
-        totalTokenCount: number;
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        totalTokenCount?: number;
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
     };
     modelType?: number;
 }
@@ -154,7 +157,7 @@ class ApiQueueManager {
             let usage;
             if (data.usage) {
                 usage = data.usage;
-                this.logCost(usage.promptTokenCount || 0, usage.candidatesTokenCount || 0);
+                this.logCost(usage.promptTokenCount || usage.prompt_tokens || 0, usage.candidatesTokenCount || usage.completion_tokens || 0);
             }
 
             return { text: data.text, usage, modelType: data.modelType };

@@ -4,7 +4,7 @@ import { useSlideStore } from '@/store/useSlideStore';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { apiManager } from '@/services/apiQueue';
+import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
 
 export default function AnalysisPanel() {
@@ -495,6 +495,135 @@ ${question}
         }
     };
 
+    const handleReanalyzeSlide = async () => {
+        const slideIndex = currentSlideIndex;
+        const slideObj = pagesText.find(p => p.page === slideIndex);
+        if (!slideObj) return;
+
+        if (!confirm(`${slideIndex}번 슬라이드를 재분석하시겠습니까? (현재 모드: ${useSlideStore.getState().analysisMode === 'lite' ? '경제형' : '프리미엄'})`)) return;
+
+        updateSlideData(slideIndex, { status: 'pending', summary: '재분석 중입니다...' });
+
+        try {
+            const currentMode = useSlideStore.getState().analysisMode;
+            const targetLanguage = useSlideStore.getState().targetLanguage || '한국어';
+            const globalContext = globalMetadata.overview || "데이터 없음";
+            const chapterMapStr = globalMetadata.chapterMap || "[]";
+            
+            const currentIndex = pagesText.findIndex(p => p.page === slideObj.page);
+            const prevSlide = currentIndex > 0 ? pagesText[currentIndex - 1] : null;
+            const nextSlide = currentIndex < pagesText.length - 1 ? pagesText[currentIndex + 1] : null;
+            const slideTranscript = useSlideStore.getState().slidesData[slideObj.page]?.transcript || '';
+
+            let phase2Prompt = '';
+            let imageBase64: string | undefined = undefined;
+
+            if (currentMode === 'lite') {
+                const canvas = document.querySelector(`canvas[data-page="${slideObj.page}"]`) as HTMLCanvasElement;
+                if (canvas) {
+                    imageBase64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+                }
+                phase2Prompt = `당신은 핵심만 간결하게 짚어주는 학습 요약기입니다.
+첨부된 슬라이드 이미지를 분석하고 핵심 내용을 추출하십시오.
+단, 이미지 내에 질문이나 연습문제가 포함되어 있다면 반드시 그에 대한 명확한 답변이나 풀이 과정을 요약에 포함시키십시오.
+
+[응답 규격 - CRITICAL]
+오직 아래의 단일 JSON 객체 구조만 반환하십시오.
+출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
+{
+"page": ${slideObj.page},
+"summary": "반드시 구조화된 마크다운(제목, 글머리 기호, 굵은 글씨, 하이라이트 등)을 사용하여 가독성 높게 작성된 슬라이드 핵심 요약 및 문제 풀이",
+"relation": "핵심 개념 키워드 나열"
+}`;
+            } else {
+                const contextPart = `[거시적 문맥 (목차 지도)]\n전체 요약: ${globalContext}\n전체 목차 흐름도(Chapter Map):\n${chapterMapStr}\n`;
+
+                phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하고 교수님의 강의 의도를 분석하는 학습 보조 엔진입니다. 
+
+${contextPart}
+ 위 거시적 문맥(목차 지도)을 바탕으로, 다음 [${slideObj.page}번] 슬라이드가 목차 상 어디에 위치하는지 파악하며 단 1장에 대해서만 심층 분석을 수행하세요.
+
+[분석 및 서술 가이드라인]
+1. 슬라이드 성격에 따른 분량 조절:
+   - 제목, 목차, Q&A 등 정보량이 적은 슬라이드는 아주 간결하게 처리하십시오.
+   - 정보가 집약된 본문 슬라이드는 강의록과 결합하여 심층 분석하십시오.
+2. **교수 강조점 및 뉘앙스 분석 (강의록이 있는 경우)**:
+   - 교수님이 특별히 목소리 높여 강조하거나 시간을 할애한 부분은 "중요"임을 명시하며 상세히 서술하십시오.
+   - 반대로 "참고만 하라"거나 가볍게 언급한 부분은 비중을 낮춰 실질적인 학습 우선순위를 제시하십시오.
+3. **추가 개념 설명 (명확한 구분)**:
+   - 슬라이드(PPT)에는 언급되지 않았으나, 강의록을 통해 파악된 이해에 필수적인 개념적 배경이나 보완 지식이 있다면, 반드시 상세 분석 하단에 **"### 📚 추가 개념 설명"** 이라는 제목을 명시하고 그 아래에 상세히 서술하십시오.
+4. **연습문제 풀이 (조건부 수행)**:
+   - 슬라이드 내에 **실제 연습문제나 예제**가 포함되어 있는 경우, 단계별로 상세한 풀이 과정을 제공하십시오.
+   - 단, 슬라이드에 명시적인 연습문제가 **확인되지 않는다면 절대 임의로 풀이를 생성하거나 지어내지 마십시오.**
+5. Logical Reasoning & Principle: 이 개념이 왜 중요한지, 기저 원리가 무엇인지, 그리고 "목차 지도" 상에서 앞뒤 챕터와 어떤 논리적 연결고리를 갖는지 설명하십시오.
+
+${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 참고용 텍스트]\n${prevSlide.text}\n` : ''}
+[현재 타겟 슬라이드 ${slideObj.page} 텍스트]
+${slideObj.text}
+${nextSlide ? `\n[다음 슬라이드 ${nextSlide.page} 참고용 텍스트]\n${nextSlide.text}\n` : ''}
+
+${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강의록]\n${slideTranscript}\n` : ''}
+
+[응답 규격 - CRITICAL]
+오직 아래의 단일 JSON 객체 구조만 반환하십시오.
+출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
+{
+"page": ${slideObj.page},
+"summary": "반드시 구조화된 마크다운(## 제목, - 글머리 기호, **굵은 글씨**, > 인용구 등)을 사용하여 가독성 높게 작성된 심층 분석 텍스트 (추가 개념 필요 시 하단에 별도 섹션 포함)",
+"relation": "학습 흐름(목차 지도) 속에서 이 슬라이드의 위치와 앞뒤 인과관계"
+}`;
+            }
+
+            let result;
+            if (isTier1 && isTier1()) {
+                result = await apiManager.executeDirect(phase2Prompt, imageBase64);
+            } else {
+                result = await apiManager.enqueue(phase2Prompt, imageBase64);
+            }
+
+            try {
+                const cleanJson = extractSafeJSON(result.text);
+                const slideData = JSON.parse(cleanJson);
+                const usage = result.usage;
+
+                updateSlideData(slideData.page, {
+                    status: 'analyzed',
+                    summary: slideData.summary,
+                    relation: slideData.relation,
+                    input_tokens: usage?.promptTokenCount,
+                    output_tokens: usage?.candidatesTokenCount,
+                    request: { prompt: phase2Prompt, imageBase64: imageBase64 ? "(omitted)" : undefined },
+                    response: slideData
+                });
+            } catch (e: any) {
+                try {
+                    const rawText = result.text;
+                    const summaryMatch = rawText.match(/"summary"\s*:\s*"([\s\S]*?)"\s*,\s*"relation"/);
+                    const relationMatch = rawText.match(/"relation"\s*:\s*"([\s\S]*?)"/);
+
+                    if (summaryMatch && relationMatch) {
+                        const recoveredSummary = summaryMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+                        const recoveredRelation = relationMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+
+                        updateSlideData(slideObj.page, {
+                            status: 'analyzed',
+                            summary: recoveredSummary,
+                            relation: recoveredRelation
+                        });
+                    } else {
+                        throw new Error("정규식 복구 실패");
+                    }
+                } catch (recoveryErr) {
+                    console.error(recoveryErr);
+                    updateSlideData(slideObj.page, { status: 'error', summary: '파싱에 실패했습니다.' });
+                }
+            }
+        } catch (error: any) {
+            console.error(error);
+            updateSlideData(slideIndex, { status: 'error', summary: '재분석 중 오류가 발생했습니다.' });
+        }
+    };
+
     const cleanedSummary = currentData.summary?.replace(/\\n/g, '\n').trim() || '';
     const finalMarkdown = cleanedSummary;
 
@@ -694,6 +823,22 @@ ${question}
                                         </div>
                                     )}
                                 </div>
+                            </div>
+                            
+                            {/* 이 슬라이드 재분석 버튼 추가 */}
+                            <div className="mt-4 px-1 pb-4">
+                                <button 
+                                    onClick={handleReanalyzeSlide}
+                                    disabled={currentData.status === 'pending'}
+                                    className="w-full bg-white border border-slate-300 text-slate-700 font-bold py-3 rounded-xl hover:bg-slate-50 transition-colors shadow-sm flex justify-center items-center text-sm disabled:opacity-50"
+                                >
+                                    {currentData.status === 'pending' ? (
+                                        <div className="loader mr-2 !border-slate-400 !border-t-transparent" style={{ border: '2px solid #ccc', borderTop: '2px solid #666', borderRadius: '50%', width: '14px', height: '14px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
+                                    ) : (
+                                        <i className="fa-solid fa-rotate-right mr-2 text-slate-500"></i>
+                                    )}
+                                    {currentData.status === 'pending' ? "재분석 중..." : "이 슬라이드 재분석"}
+                                </button>
                             </div>
                         </div>
                     </div>

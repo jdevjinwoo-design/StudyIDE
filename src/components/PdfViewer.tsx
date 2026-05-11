@@ -14,6 +14,11 @@ export default function PdfViewer() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isRendering, setIsRendering] = useState(false);
   const [canvases, setCanvases] = useState<number[]>([]);
+  
+  // Pinch-to-zoom state
+  const [zoomScale, setZoomScale] = useState(1);
+  const initialPinchDistRef = useRef<number | null>(null);
+  const initialScaleRef = useRef<number>(1);
 
   useEffect(() => {
     // 프로젝트 ID가 있고, 화면에 PDF가 없는데, 서버에 PDF가 저장되어 있다고 판단되면 자동 로드 시작
@@ -108,6 +113,60 @@ export default function PdfViewer() {
     canvasElements.forEach(el => observer.observe(el));
     return () => observer.disconnect();
   }, [canvases, setCurrentSlideIndex]);
+
+  // Handle Pinch-to-Zoom
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const dist = Math.hypot(
+          e.touches[0].pageX - e.touches[1].pageX,
+          e.touches[0].pageY - e.touches[1].pageY
+        );
+        initialPinchDistRef.current = dist;
+        initialScaleRef.current = zoomScale;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && initialPinchDistRef.current !== null) {
+        e.preventDefault();
+        const dist = Math.hypot(
+          e.touches[0].pageX - e.touches[1].pageX,
+          e.touches[0].pageY - e.touches[1].pageY
+        );
+        const scaleChange = dist / initialPinchDistRef.current;
+        let newScale = initialScaleRef.current * scaleChange;
+        
+        // Constrain scale between 0.5x and 4x
+        if (newScale < 0.5) newScale = 0.5;
+        if (newScale > 4) newScale = 4;
+        
+        setZoomScale(newScale);
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        initialPinchDistRef.current = null;
+      }
+    };
+
+    container.addEventListener('touchstart', handleTouchStart, { passive: false });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    container.addEventListener('touchend', handleTouchEnd);
+    container.addEventListener('touchcancel', handleTouchEnd);
+
+    return () => {
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchEnd);
+    };
+  }, [zoomScale]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -232,7 +291,7 @@ export default function PdfViewer() {
 
             <div className="w-full flex-col items-center">
                {canvases.map(pageNum => (
-                 <PdfCanvas key={pageNum} pageNum={pageNum} isActive={currentSlideIndex === pageNum} />
+                 <PdfCanvas key={pageNum} pageNum={pageNum} isActive={currentSlideIndex === pageNum} zoomScale={zoomScale} />
                ))}
             </div>
             {totalPages !== 0 && <div className="h-10 w-full shrink-0"></div>}
@@ -241,7 +300,7 @@ export default function PdfViewer() {
   );
 }
 
-function PdfCanvas({ pageNum, isActive }: { pageNum: number, isActive: boolean }) {
+function PdfCanvas({ pageNum, isActive, zoomScale }: { pageNum: number, isActive: boolean, zoomScale: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pdfDoc = useSlideStore(state => state.pdfDoc);
   
@@ -281,11 +340,12 @@ function PdfCanvas({ pageNum, isActive }: { pageNum: number, isActive: boolean }
   }, [pdfDoc, pageNum]);
 
   return (
-      <div className="pdf-wrapper w-full flex justify-center mb-8 relative group">
+      <div className="pdf-wrapper w-full flex justify-center mb-8 relative group" style={{ transition: 'transform 0.1s ease-out' }}>
           <canvas 
               ref={canvasRef}
               data-page={pageNum}
               className={`max-w-[95%] h-auto shadow-[0_10px_30px_rgba(0,0,0,0.1)] bg-white border-2 transition-all duration-300 pdf-page-canvas rounded-xl cursor-pointer hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.15)] ${isActive ? 'ring-4 ring-blue-500 border-transparent' : 'border-slate-300'}`}
+              style={{ transform: `scale(${zoomScale})`, transformOrigin: 'top center' }}
               onClick={() => canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
           ></canvas>
       </div>

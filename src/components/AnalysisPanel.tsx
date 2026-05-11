@@ -615,12 +615,12 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     }
                 } catch (recoveryErr) {
                     console.error(recoveryErr);
-                    updateSlideData(slideObj.page, { status: 'error', summary: '파싱에 실패했습니다.' });
+                    updateSlideData(slideObj.page, { status: 'analyzed', summary: '파싱에 실패했습니다.' });
                 }
             }
         } catch (error: any) {
             console.error(error);
-            updateSlideData(slideIndex, { status: 'error', summary: '재분석 중 오류가 발생했습니다.' });
+            updateSlideData(slideIndex, { status: 'analyzed', summary: '재분석 중 오류가 발생했습니다.' });
         }
     };
 

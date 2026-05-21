@@ -153,7 +153,7 @@ export default function PdfViewer() {
 
       // 2. If already in Zoom Mode, hijack ALL scroll inputs
       e.preventDefault();
-      const zoomFactor = 0.05;
+      const zoomFactor = 0.02;
 
       setZoomScale(prev => {
         let newScale = prev + (e.deltaY < 0 ? zoomFactor : -zoomFactor);
@@ -422,8 +422,8 @@ export default function PdfViewer() {
               {/* Zoom Out */}
               <button
                 onClick={() => {
-                  const newScale = Math.max(1.0, zoomScale - 0.25);
-                  if (newScale <= 1.0) handleExitZoom();
+                  const newScale = Math.max(1.0, zoomScale - 0.1);
+                  if (newScale <= 1.01) handleExitZoom();
                   else setZoomScale(newScale);
                 }}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 transition-all active:scale-95"
@@ -432,27 +432,47 @@ export default function PdfViewer() {
                 <i className="fa-solid fa-minus text-xs"></i>
               </button>
 
+              {/* Zoom Slider */}
+              <div className="flex items-center px-1">
+                <input
+                  type="range"
+                  min="1.0"
+                  max="4.0"
+                  step="0.01"
+                  value={zoomScale}
+                  onChange={(e) => {
+                    const newScale = parseFloat(e.target.value);
+                    if (newScale <= 1.01) {
+                      handleExitZoom();
+                    } else {
+                      setZoomScale(newScale);
+                    }
+                  }}
+                  className="w-24 h-1 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600 focus:outline-none focus:ring-0"
+                />
+              </div>
+
+              {/* Zoom In */}
+              <button
+                onClick={() => {
+                  setZoomScale(Math.min(4.0, zoomScale + 0.1));
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 transition-all active:scale-95"
+                title="확대 (Zoom In)"
+              >
+                <i className="fa-solid fa-plus text-xs"></i>
+              </button>
+
               {/* Reset */}
               <button
                 onClick={() => {
                   setZoomScale(1.5);
                   setPanOffset({ x: 0, y: 0 });
                 }}
-                className="px-3 py-1 rounded-full bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 flex items-center justify-center text-xs font-bold transition-all active:scale-95"
-                title="1.5배율 초기화"
+                className="px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 flex items-center justify-center text-xs font-bold transition-all active:scale-95"
+                title="초기화"
               >
-                1.5x 리셋
-              </button>
-
-              {/* Zoom In */}
-              <button
-                onClick={() => {
-                  setZoomScale(Math.min(4.0, zoomScale + 0.25));
-                }}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 transition-all active:scale-95"
-                title="확대 (Zoom In)"
-              >
-                <i className="fa-solid fa-plus text-xs"></i>
+                초기화
               </button>
 
               <div className="h-4 w-[1px] bg-slate-200" />

@@ -26,9 +26,26 @@ export default function PdfViewer() {
   const [touchStartScale, setTouchStartScale] = useState<number>(1);
   const [lastTouchPos, setLastTouchPos] = useState<{ x: number; y: number } | null>(null);
 
-  const handleEnterZoom = (initialScale: number = 1.2) => {
+  const handleEnterZoom = (initialScale: number = 1.2, centerX?: number, centerY?: number) => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let cx = centerX;
+    let cy = centerY;
+
+    if (cx === undefined || cy === undefined) {
+      const rect = container.getBoundingClientRect();
+      cx = rect.width / 2;
+      cy = rect.height / 2;
+    }
+
+    const initialOffset = {
+      x: cx - cx * initialScale,
+      y: cy - cy * initialScale
+    };
+
     setZoomScale(initialScale);
-    setPanOffset({ x: 0, y: 0 });
+    setPanOffset(initialOffset);
     setIsZoomMode(true);
     logger.info("학습 자료 상세 줌 모드 활성화됨 (인플레이스)");
   };
@@ -38,6 +55,36 @@ export default function PdfViewer() {
     setZoomScale(1.0);
     setPanOffset({ x: 0, y: 0 });
     logger.info("스크롤 보기 모드로 복귀");
+  };
+
+  const adjustZoomScaleWithCenter = (newScale: number, centerX?: number, centerY?: number) => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let cx = centerX;
+    let cy = centerY;
+
+    if (cx === undefined || cy === undefined) {
+      const rect = container.getBoundingClientRect();
+      cx = rect.width / 2;
+      cy = rect.height / 2;
+    }
+
+    setZoomScale(prevScale => {
+      const clampedScale = Math.max(1.0, Math.min(newScale, 4.0));
+      if (clampedScale <= 1.01) {
+        setTimeout(() => handleExitZoom(), 0);
+        return 1.0;
+      }
+
+      const factor = clampedScale / prevScale;
+      setPanOffset(prev => ({
+        x: cx! - (cx! - prev.x) * factor,
+        y: cy! - (cy! - prev.y) * factor
+      }));
+
+      return clampedScale;
+    });
   };
 
   useEffect(() => {
@@ -140,39 +187,46 @@ export default function PdfViewer() {
     if (!container) return;
 
     const handleWheel = (e: WheelEvent) => {
-      // 1. If NOT in zoom mode, listen for Ctrl + Wheel Up to zoom in-place
-      if (!isZoomMode) {
-        if (e.ctrlKey) {
-          e.preventDefault();
+      // 1. e.ctrlKey represents Pinch-to-zoom on Trackpads or Ctrl+Wheel on mouse
+      if (e.ctrlKey) {
+        e.preventDefault();
+        
+        const rect = container.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+
+        if (!isZoomMode) {
           if (e.deltaY < 0) {
-            handleEnterZoom(1.2);
+            handleEnterZoom(1.2, mouseX, mouseY);
           }
+          return;
         }
+
+        const zoomFactor = 0.05;
+        const newScale = zoomScale + (e.deltaY < 0 ? zoomFactor : -zoomFactor);
+        adjustZoomScaleWithCenter(newScale, mouseX, mouseY);
         return;
       }
 
-      // 2. If already in Zoom Mode, hijack ALL scroll inputs
-      e.preventDefault();
-      const zoomFactor = 0.02;
-
-      setZoomScale(prev => {
-        let newScale = prev + (e.deltaY < 0 ? zoomFactor : -zoomFactor);
-        newScale = Math.max(1.0, Math.min(newScale, 4.0));
+      // 2. If in Zoom Mode, hijack ALL scroll events to perform cursor-centered zoom
+      if (isZoomMode) {
+        e.preventDefault();
         
-        if (newScale <= 1.01) {
-          // Exit zoom mode when scale returns to 1x
-          setTimeout(() => handleExitZoom(), 0);
-          return 1.0;
-        }
-        return newScale;
-      });
+        const rect = container.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+
+        const zoomFactor = 0.05;
+        const newScale = zoomScale + (e.deltaY < 0 ? zoomFactor : -zoomFactor);
+        adjustZoomScaleWithCenter(newScale, mouseX, mouseY);
+      }
     };
 
     container.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
       container.removeEventListener('wheel', handleWheel);
     };
-  }, [isZoomMode]);
+  }, [isZoomMode, zoomScale]);
 
   // Mouse drag handlers for Panning
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -205,7 +259,15 @@ export default function PdfViewer() {
     if (!isZoomMode) {
       if (e.touches.length === 2) {
         e.preventDefault();
-        handleEnterZoom(1.2);
+        const container = containerRef.current;
+        if (container) {
+          const rect = container.getBoundingClientRect();
+          const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+          const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+          handleEnterZoom(1.2, cx, cy);
+        } else {
+          handleEnterZoom(1.2);
+        }
       }
       return;
     }
@@ -237,7 +299,16 @@ export default function PdfViewer() {
       const factor = dist / touchStartDist;
       let newScale = touchStartScale * factor;
       newScale = Math.max(1.0, Math.min(newScale, 4.0));
-      setZoomScale(newScale);
+      
+      const container = containerRef.current;
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+        const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+        adjustZoomScaleWithCenter(newScale, cx, cy);
+      } else {
+        setZoomScale(newScale);
+      }
     }
   };
 
@@ -392,7 +463,7 @@ export default function PdfViewer() {
             )}
 
             <div 
-              className="w-full flex flex-col items-center transition-transform duration-75 ease-out origin-center"
+              className="w-full flex flex-col items-center origin-[0_0]"
               style={{
                 transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
               }}
@@ -402,7 +473,14 @@ export default function PdfViewer() {
                    key={pageNum} 
                    pageNum={pageNum} 
                    isActive={currentSlideIndex === pageNum} 
-                   onDoubleClick={() => handleEnterZoom(1.5)} 
+                   onDoubleClick={(e) => {
+                     const container = containerRef.current;
+                     if (!container) return;
+                     const rect = container.getBoundingClientRect();
+                     const mouseX = e.clientX - rect.left;
+                     const mouseY = e.clientY - rect.top;
+                     handleEnterZoom(1.5, mouseX, mouseY);
+                   }} 
                  />
                ))}
             </div>
@@ -422,9 +500,8 @@ export default function PdfViewer() {
               {/* Zoom Out */}
               <button
                 onClick={() => {
-                  const newScale = Math.max(1.0, zoomScale - 0.1);
-                  if (newScale <= 1.01) handleExitZoom();
-                  else setZoomScale(newScale);
+                  const newScale = Math.max(1.0, zoomScale - 0.2);
+                  adjustZoomScaleWithCenter(newScale);
                 }}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 transition-all active:scale-95"
                 title="축소 (Zoom Out)"
@@ -442,11 +519,7 @@ export default function PdfViewer() {
                   value={zoomScale}
                   onChange={(e) => {
                     const newScale = parseFloat(e.target.value);
-                    if (newScale <= 1.01) {
-                      handleExitZoom();
-                    } else {
-                      setZoomScale(newScale);
-                    }
+                    adjustZoomScaleWithCenter(newScale);
                   }}
                   className="w-24 h-1 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600 focus:outline-none focus:ring-0"
                 />
@@ -455,7 +528,8 @@ export default function PdfViewer() {
               {/* Zoom In */}
               <button
                 onClick={() => {
-                  setZoomScale(Math.min(4.0, zoomScale + 0.1));
+                  const newScale = Math.min(4.0, zoomScale + 0.2);
+                  adjustZoomScaleWithCenter(newScale);
                 }}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 transition-all active:scale-95"
                 title="확대 (Zoom In)"
@@ -498,7 +572,7 @@ function PdfCanvas({
 }: { 
   pageNum: number; 
   isActive: boolean; 
-  onDoubleClick?: () => void; 
+  onDoubleClick?: (e: React.MouseEvent) => void; 
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pdfDoc = useSlideStore(state => state.pdfDoc);

@@ -252,7 +252,7 @@ export default function ControlPanel() {
 오직 아래의 단일 JSON 객체 구조만 반환하십시오.
 출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
 {
-"page": ${slideObj.page},
+"slide_id": "SLIDE_${slideObj.page}_REF",
 "summary": "반드시 구조화된 마크다운(제목, 글머리 기호, 굵은 글씨, 하이라이트 등)을 사용하여 가독성 높게 작성된 슬라이드 핵심 요약 및 문제 풀이",
 "relation": "핵심 개념 키워드 나열"
 }`;
@@ -291,7 +291,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
 오직 아래의 단일 JSON 객체 구조만 반환하십시오.
 출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
 {
-"page": ${slideObj.page},
+"slide_id": "SLIDE_${slideObj.page}_REF",
 "summary": "반드시 구조화된 마크다운(## 제목, - 글머리 기호, **굵은 글씨**, > 인용구 등)을 사용하여 가독성 높게 작성된 심층 분석 텍스트 (추가 개념 필요 시 하단에 별도 섹션 포함)",
 "relation": "학습 흐름(목차 지도) 속에서 이 슬라이드의 위치와 앞뒤 인과관계"
 }`;
@@ -309,7 +309,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     const slideData = JSON.parse(cleanJson);
                     const usage = result.usage;
 
-                    updateSlideData(slideData.page, {
+                    updateSlideData(slideObj.page, {
                         status: 'analyzed',
                         summary: slideData.summary,
                         relation: slideData.relation,
@@ -319,7 +319,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                         response: slideData,
                         method: currentMode
                     });
-                    logger.success(`[Slide ${slideData.page}] 분석 완료`);
+                    logger.success(`[Slide ${slideObj.page}] 분석 완료`);
                 } catch (e: any) {
                     // JSON 파싱 실패 시, 복구 시도 (정규식 기반 강제 추출)
                     logger.warn(`[Slide ${slideObj.page}] 표준 JSON 파싱 실패, 강제 복구를 시도합니다.`);

@@ -138,7 +138,7 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
       </div>
 
       {/* 하단 섹션 (데이터 제어 및 디버그) - 폴딩 UI 적용 */}
-      <div id="bottom-panel" className={`${isPanelExpanded ? 'h-56' : 'h-0'} flex bg-white border-t border-slate-300 shrink-0 relative z-30 shadow-[0_-5px_20px_rgba(0,0,0,0.05)] transition-all duration-300`}>
+      <div id="bottom-panel" className={`${isPanelExpanded ? 'h-[260px]' : 'h-0'} flex bg-white border-t border-slate-300 shrink-0 relative z-30 shadow-[0_-5px_20px_rgba(0,0,0,0.05)] transition-all duration-300`}>
         
         {/* 폴딩 토글 버튼 */}
         <button 

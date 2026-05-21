@@ -491,17 +491,17 @@ ${slideFullData}`;
     };
 
     return (
-        <div className="w-1/3 border-r border-slate-200 p-5 flex flex-col bg-slate-50/50 overflow-hidden">
-            <h3 className="font-bold text-sm text-slate-800 mb-4 flex justify-between items-center shrink-0">
+        <div className="w-1/3 border-r border-slate-200 p-4 flex flex-col bg-slate-50/50 overflow-y-auto custom-scrollbar">
+            <h3 className="font-bold text-sm text-slate-800 mb-3 flex justify-between items-center shrink-0">
                 <span><i className="fa-solid fa-gears text-slate-500 mr-2"></i>파이프라인 제어</span>
                 <span id="global-status" className={`text-[10px] px-2 py-1 rounded-full font-medium ${isPipelineRunning ? 'bg-yellow-100 text-yellow-700 font-bold animate-pulse' : pipelineProgress === 100 ? 'bg-green-100 text-green-700 font-bold shadow-sm' : pipelineStatusTitle === "오류 발생" ? 'bg-red-100 text-red-700 font-bold shadow-sm' : 'bg-slate-200 text-slate-600'}`}>
                     {pipelineStatusTitle === "Standing by..." ? "대기중" : pipelineStatusTitle}
                 </span>
             </h3>
 
-            <div className="space-y-4 flex-1 pr-2 overflow-y-auto">
-
-                <div className="bg-white p-3 rounded-xl border border-slate-200 mt-2 relative">
+            <div className="space-y-3 flex-1 pr-0.5">
+                {/* 1. 교수 강의록(대본) 자동 매핑 */}
+                <div className="bg-white p-3 rounded-xl border border-slate-200 relative shadow-sm">
                     <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span className="flex items-center">
                             <i className="fa-solid fa-microphone-lines mr-1.5 text-green-600"></i>교수 강의록(대본) 자동 매핑
@@ -512,7 +512,7 @@ ${slideFullData}`;
                             </span>
                         )}
                     </label>
-                    <p className="text-[10px] text-slate-500 mb-2 leading-tight">강의 스크립트(.txt)를 업로드하면 AI가 전체 맥락을 읽고 각 슬라이드에 정확히 분배합니다.</p>
+                    <p className="text-[10px] text-slate-500 mb-2 leading-tight">강의 스크립트(.txt)를 업로드하면 AI가 전체 맥락을 읽고 각 슬라이드에 정확히 매핑합니다.</p>
                     <input
                         type="file"
                         accept=".txt"
@@ -522,54 +522,47 @@ ${slideFullData}`;
                     />
                 </div>
 
-                <div>
-                    <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-[10px] font-bold text-slate-500">전체 분석 진행률</span>
-                        <div className="text-right">
-                            <span id="progress-text" className="text-[10px] font-bold text-blue-600">{Math.floor(pipelineProgress)}%</span>
+                {/* 2. AI 출력 언어 설정 & 분석 모드 토글 (공간 극대화 Grid Layout) */}
+                <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col justify-between bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
+                        <span className="text-[10px] font-bold text-slate-500 mb-1 flex items-center">
+                            <i className="fa-solid fa-language text-emerald-500 mr-1.5"></i>
+                            AI 출력 언어
+                        </span>
+                        <select
+                            value={targetLanguage}
+                            onChange={(e) => setTargetLanguage(e.target.value)}
+                            disabled={isPipelineRunning}
+                            className="text-[11px] font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 w-full focus:outline-none focus:ring-1 focus:ring-emerald-500 disabled:opacity-50"
+                        >
+                            <option value="한국어">한국어</option>
+                            <option value="영어">영어 (English)</option>
+                            <option value="몽골어">몽골어 (Монгол)</option>
+                            <option value="카자흐어">카자흐어 (Қазақша)</option>
+                            <option value="중국어">중국어 (中文)</option>
+                        </select>
+                    </div>
+
+                    <div className="flex flex-col justify-between bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
+                        <span className="text-[10px] font-bold text-slate-500 mb-1 flex items-center">
+                            <i className={`fa-solid ${analysisMode === 'deep' ? 'fa-brain text-indigo-500' : 'fa-bolt text-blue-500'} mr-1.5`}></i>
+                            분석 모드
+                        </span>
+                        <div className="flex items-center justify-between mt-1">
+                            <span className="text-[10px] font-bold text-slate-700">{analysisMode === 'deep' ? '프리미엄' : '경제형'}</span>
+                            <button
+                                onClick={() => setAnalysisMode(analysisMode === 'deep' ? 'lite' : 'deep')}
+                                disabled={isPipelineRunning}
+                                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none shrink-0 ${analysisMode === 'lite' ? 'bg-blue-500' : 'bg-indigo-500'}`}
+                            >
+                                <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${analysisMode === 'lite' ? 'translate-x-6' : 'translate-x-1'}`} />
+                            </button>
                         </div>
                     </div>
-                    <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden shadow-inner mb-1">
-                        <div id="progress-bar" className="bg-blue-600 h-2 rounded-full transition-all duration-300" style={{ width: `${pipelineProgress}%` }}></div>
-                    </div>
-                    <div id="progress-detail" className="text-[10px] text-slate-500 text-right truncate">{isPipelineRunning ? pipelineStatusDetail : (pipelineProgress === 100 ? "완료" : "대기 중")}</div>
-                </div>
-            </div>
-
-            <div className="mt-auto space-y-2">
-                <button
-                    onClick={handleExportPDF}
-                    disabled={isPipelineRunning || isExporting || totalPages === 0}
-                    className="w-full shrink-0 bg-white border-2 border-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm flex justify-center items-center hover:bg-slate-50 disabled:opacity-50"
-                >
-                    {isExporting ? (
-                        <div className="loader mr-2 !border-slate-400 !border-t-transparent" style={{ border: '2px solid #ccc', borderTop: '2px solid #666', borderRadius: '50%', width: '12px', height: '12px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
-                    ) : (
-                        <i className="fa-solid fa-file-export mr-2 text-indigo-500"></i>
-                    )}
-                    {isExporting ? "리포트 생성 중..." : "PDF 통합 학습 리포트 내보내기"}
-                </button>
-
-                <div className="flex items-center justify-between mb-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
-                    <span className="text-xs font-bold text-slate-600 flex items-center">
-                        <i className="fa-solid fa-language text-emerald-500 mr-2"></i>
-                        AI 출력 언어 설정
-                    </span>
-                    <select
-                        value={targetLanguage}
-                        onChange={(e) => setTargetLanguage(e.target.value)}
-                        disabled={isPipelineRunning}
-                        className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50"
-                    >
-                        <option value="한국어">한국어</option>
-                        <option value="영어">영어 (English)</option>
-                        <option value="몽골어">몽골어 (Монгол)</option>
-                        <option value="카자흐어">카자흐어 (Қазақша)</option>
-                        <option value="중국어">중국어 (中文)</option>
-                    </select>
                 </div>
 
-                <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-3.5 rounded-xl border border-indigo-500/20 shadow-lg relative overflow-hidden group mb-3">
+                {/* 3. 나의 잔여 토큰 */}
+                <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-3 rounded-xl border border-indigo-500/20 shadow-lg relative overflow-hidden group">
                     <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(99,102,241,0.15),transparent_60%)]"></div>
                     <div className="relative flex justify-between items-center">
                         <div className="flex items-center space-x-2.5">
@@ -577,9 +570,9 @@ ${slideFullData}`;
                                 <i className="fa-solid fa-coins text-amber-400 text-base"></i>
                             </div>
                             <div>
-                                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">나의 잔여 토큰</p>
-                                <p className="text-lg font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-200">
-                                    {(tokens?.remaining ?? 0).toLocaleString()} <span className="text-xs font-semibold text-slate-300">Tokens</span>
+                                <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider">나의 잔여 토큰</p>
+                                <p className="text-base font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-200">
+                                    {(tokens?.remaining ?? 0).toLocaleString()} <span className="text-[10px] font-semibold text-slate-300">Tokens</span>
                                 </p>
                             </div>
                         </div>
@@ -608,24 +601,25 @@ ${slideFullData}`;
                     </div>
                 </div>
 
-                <div className="flex items-center justify-between mb-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
-                    <span className="text-xs font-bold text-slate-600 flex items-center">
-                        <i className={`fa-solid ${analysisMode === 'deep' ? 'fa-brain text-indigo-500' : 'fa-bolt text-blue-500'} mr-2`}></i>
-                        {analysisMode === 'deep' ? '프리미엄 텍스트 분석' : '경제형 이미지 분석'}
-                    </span>
-                    <button
-                        onClick={() => setAnalysisMode(analysisMode === 'deep' ? 'lite' : 'deep')}
-                        disabled={isPipelineRunning}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${analysisMode === 'lite' ? 'bg-blue-500' : 'bg-indigo-500'}`}
-                    >
-                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${analysisMode === 'lite' ? 'translate-x-6' : 'translate-x-1'}`} />
-                    </button>
+                {/* 4. 전체 분석 진행률 */}
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+                    <div className="flex justify-between items-center mb-1.5">
+                        <span className="text-[10px] font-bold text-slate-500">전체 분석 진행률</span>
+                        <div className="text-right">
+                            <span id="progress-text" className="text-[10px] font-bold text-blue-600">{Math.floor(pipelineProgress)}%</span>
+                        </div>
+                    </div>
+                    <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden shadow-inner mb-1">
+                        <div id="progress-bar" className="bg-blue-600 h-2 rounded-full transition-all duration-300" style={{ width: `${pipelineProgress}%` }}></div>
+                    </div>
+                    <div id="progress-detail" className="text-[10px] text-slate-500 text-right truncate">{isPipelineRunning ? pipelineStatusDetail : (pipelineProgress === 100 ? "완료" : "대기 중")}</div>
                 </div>
 
+                {/* 5. 분석 파이프라인 가동 버튼 (btn-update) */}
                 <button
                     onClick={triggerSequentialUpdate}
                     id="btn-update"
-                    className={`w-full shrink-0 text-white font-bold py-3.5 px-4 rounded-xl text-sm transition-all shadow-md flex justify-center items-center disabled:opacity-50 disabled:grayscale ${analysisMode === 'lite' ? 'bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600' : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'}`}
+                    className={`w-full text-white font-bold py-3 px-4 rounded-xl text-xs transition-all shadow-md flex justify-center items-center disabled:opacity-50 disabled:grayscale ${analysisMode === 'lite' ? 'bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600' : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'}`}
                     disabled={isPipelineRunning}
                 >
                     {isPipelineRunning ? (
@@ -634,6 +628,20 @@ ${slideFullData}`;
                         <i className="fa-solid fa-play mr-2"></i>
                     )}
                     {isPipelineRunning ? " 파이프라인 가동 중..." : (analysisMode === 'lite' ? " 경량(이미지) 분석 파이프라인 가동" : " 프리미엄(텍스트) 분석 파이프라인 가동")}
+                </button>
+
+                {/* 6. PDF 통합 학습 리포트 내보내기 버튼 */}
+                <button
+                    onClick={handleExportPDF}
+                    disabled={isPipelineRunning || isExporting || totalPages === 0}
+                    className="w-full bg-white border border-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm flex justify-center items-center hover:bg-slate-50 disabled:opacity-50"
+                >
+                    {isExporting ? (
+                        <div className="loader mr-2 !border-slate-400 !border-t-transparent" style={{ border: '2px solid #ccc', borderTop: '2px solid #666', borderRadius: '50%', width: '12px', height: '12px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
+                    ) : (
+                        <i className="fa-solid fa-file-export mr-2 text-indigo-500"></i>
+                    )}
+                    {isExporting ? "리포트 생성 중..." : "PDF 통합 학습 리포트 내보내기"}
                 </button>
             </div>
 

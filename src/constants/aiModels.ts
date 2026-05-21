@@ -17,3 +17,11 @@ export const AI_MODELS = {
 };
 
 export const API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+
+/**
+ * 분석 방식(Method)별 차감 토큰 수 설정 정책
+ */
+export const ANALYSIS_METHOD_COSTS = {
+    lite: 10,  // lite 모드 1장당 차감 토큰 수
+    deep: 50   // deep 모드 1장당 차감 토큰 수
+};

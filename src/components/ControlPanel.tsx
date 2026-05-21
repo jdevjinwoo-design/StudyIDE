@@ -1,11 +1,13 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
-import { uploadProjectTranscript } from '@/actions/projectActions';
+import { uploadProjectTranscript, deductTokensAction, getUserTokensAction, rechargeTokensAction } from '@/actions/projectActions';
 import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
 import { useState } from 'react';
 import { ExportBuffer } from './ExportBuffer';
+import { ARBITRARY_SETTINGS } from '@/constants/arbitrarySettings';
+import { ANALYSIS_METHOD_COSTS } from '@/constants/aiModels';
 
 export default function ControlPanel() {
     const {
@@ -13,7 +15,7 @@ export default function ControlPanel() {
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
         setPipelineStatus, setGlobalOverview, updateSlideData, activeProjectId,
         hasSourceTranscript, setHasSourceTranscript, analysisMode, setAnalysisMode,
-        targetLanguage, setTargetLanguage
+        targetLanguage, setTargetLanguage, tokens, setTokens
     } = useSlideStore();
 
     const [isExporting, setIsExporting] = useState(false);
@@ -84,7 +86,7 @@ export default function ControlPanel() {
         }
 
         const sData = useSlideStore.getState().slidesData;
-        const currentMode = 'lite' as string; // useSlideStore.getState().analysisMode;
+        const currentMode = ARBITRARY_SETTINGS.FORCE_LITE_MODE ? 'lite' : analysisMode;
         const pendingSlides = pagesText.filter(p => sData[p.page]?.status !== 'analyzed');
 
         if (pendingSlides.length === 0) {
@@ -107,14 +109,37 @@ export default function ControlPanel() {
             }
         }
 
-        const estimatedCost = currentMode === 'lite'
-            ? Math.ceil(pendingSlides.length * 1.8)
-            : Math.ceil(pendingSlides.length * 2.0);
+        const perSlideCost = ANALYSIS_METHOD_COSTS[currentMode as 'lite' | 'deep'] || 10;
+        const totalCost = pendingSlides.length * perSlideCost;
 
-        const confirmMsg = `총 ${pendingSlides.length}장의 미분석 슬라이드를 분석합니다.\n[${currentMode === 'lite' ? '경제형 이미지 분석' : '프리미엄 텍스트 분석'} 모드]\n\n예상 API 청구 비용: 약 ${estimatedCost}원 (Gemini 3.0 Flash Preview 기준)\n\n파이프라인을 가동하시겠습니까?`;
+        const confirmMsg = `총 ${pendingSlides.length}장의 미분석 슬라이드를 분석합니다.\n[${currentMode === 'lite' ? '경제형 이미지 분석' : '프리미엄 텍스트 분석'} 모드]\n\n필요 토큰: ${totalCost}개 (잔여: ${tokens.remaining}개)\n\n파이프라인을 가동하시겠습니까?`;
 
         if (!confirm(confirmMsg)) {
             logger.info("파이프라인 가동이 취소되었습니다.");
+            return;
+        }
+
+        // 토큰 차감 수행 및 잔여 토큰 확인
+        if (tokens.remaining < totalCost) {
+            alert(`잔여 토큰이 부족합니다.\n분석 필요 토큰: ${totalCost}개\n현재 잔여 토큰: ${tokens.remaining}개\n\n우측 하단의 충전 버튼을 통해 무료 토큰을 충전할 수 있습니다.`);
+            logger.error(`토큰 부족으로 분석 중단 (필요: ${totalCost}, 보유: ${tokens.remaining})`);
+            return;
+        }
+
+        setPipelineStatus(true, 0, "토큰 차감 중", "분석 토큰을 차감하고 있습니다...");
+        try {
+            const deductResult = await deductTokensAction(currentMode as 'lite' | 'deep', pendingSlides.length);
+            if (deductResult && deductResult.success) {
+                setTokens({
+                    purchased: tokens.purchased,
+                    remaining: deductResult.remaining
+                });
+                logger.success(`토큰 차감 완료: ${deductResult.deducted} 토큰 차감 (잔액: ${deductResult.remaining}개)`);
+            }
+        } catch (deductErr: any) {
+            alert(`토큰 차감 오류: ${deductErr.message}`);
+            logger.error(`토큰 차감 처리 중 오류가 발생했습니다: ${deductErr.message}`);
+            setPipelineStatus(false, 0, "오류 발생", "토큰 차감 실패");
             return;
         }
 
@@ -125,7 +150,7 @@ export default function ControlPanel() {
             const existingChapterMap = useSlideStore.getState().globalMetadata.chapterMap;
             let globalContext: string = "";
             let chapterMapStr: string = "";
-            const currentMode = 'lite' as string; // useSlideStore.getState().analysisMode;
+            const currentMode = ARBITRARY_SETTINGS.FORCE_LITE_MODE ? 'lite' : analysisMode;
 
             if (currentMode === 'lite') {
                 logger.info("Phase 1 스킵: Lite (이미지 분석) 모드 작동 중");
@@ -291,7 +316,8 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                         input_tokens: usage?.promptTokenCount,
                         output_tokens: usage?.candidatesTokenCount,
                         request: { prompt: phase2Prompt, imageBase64: imageBase64 ? "(omitted)" : undefined },
-                        response: slideData
+                        response: slideData,
+                        method: currentMode
                     });
                     logger.success(`[Slide ${slideData.page}] 분석 완료`);
                 } catch (e: any) {
@@ -309,7 +335,8 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                             updateSlideData(slideObj.page, {
                                 status: 'analyzed',
                                 summary: recoveredSummary,
-                                relation: recoveredRelation
+                                relation: recoveredRelation,
+                                method: currentMode
                             });
                             logger.success(`[Slide ${slideObj.page}] 텍스트 강제 복구 및 분석 완료`);
                         } else {
@@ -540,6 +567,45 @@ ${slideFullData}`;
                         <option value="카자흐어">카자흐어 (Қазақша)</option>
                         <option value="중국어">중국어 (中文)</option>
                     </select>
+                </div>
+
+                <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-3.5 rounded-xl border border-indigo-500/20 shadow-lg relative overflow-hidden group mb-3">
+                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(99,102,241,0.15),transparent_60%)]"></div>
+                    <div className="relative flex justify-between items-center">
+                        <div className="flex items-center space-x-2.5">
+                            <div className="bg-amber-500/20 p-2 rounded-lg border border-amber-500/30 flex items-center justify-center animate-pulse">
+                                <i className="fa-solid fa-coins text-amber-400 text-base"></i>
+                            </div>
+                            <div>
+                                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">나의 잔여 토큰</p>
+                                <p className="text-lg font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-200">
+                                    {(tokens?.remaining ?? 0).toLocaleString()} <span className="text-xs font-semibold text-slate-300">Tokens</span>
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            onClick={async () => {
+                                const confirmRecharge = confirm("🪙 [무료 데모 충전] 무료 기본 토큰 1,400개를 추가로 충전하시겠습니까?");
+                                if (!confirmRecharge) return;
+                                try {
+                                    const res = await rechargeTokensAction(1400);
+                                    if (res && res.success) {
+                                        setTokens({
+                                            purchased: res.purchased,
+                                            remaining: res.remaining
+                                        });
+                                        logger.success(`토큰 충전 성공 (충전: +1,400개, 잔액: ${res.remaining}개)`);
+                                        alert(`🎉 토큰 충전이 완료되었습니다!\n현재 잔여 토큰: ${res.remaining}개`);
+                                    }
+                                } catch (err: any) {
+                                    alert(`토큰 충전 중 오류 발생: ${err.message}`);
+                                }
+                            }}
+                            className="bg-indigo-600/80 hover:bg-indigo-500 border border-indigo-400/30 text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg shadow-sm transition-all hover:scale-105 active:scale-95"
+                        >
+                            <i className="fa-solid fa-plus mr-1"></i>충전
+                        </button>
+                    </div>
                 </div>
 
                 <div className="flex items-center justify-between mb-3 bg-slate-50 p-2 rounded-xl border border-slate-200">

@@ -1,4 +1,8 @@
 import { supabase } from '@/lib/auth';
+import { ensureUserProfileExists, getUserTokens, deductTokens, syncMethodCosts, rechargeTokens } from '@/services/tokenService';
+
+// Module-level cost sync trigger on import
+syncMethodCosts().catch(e => console.error("[STARTUP_SYNC] Method cost sync failed:", e));
 
 interface ProjectMeta {
   id: string;
@@ -10,6 +14,9 @@ interface ProjectMeta {
 export async function getProjects(): Promise<ProjectMeta[]> {
   const { data: userData } = await supabase.auth.getUser();
   if (!userData?.user) return [];
+
+  // Ensure public.users profile exists
+  await ensureUserProfileExists(userData.user.id);
 
   const { data, error } = await supabase
     .from('projects')
@@ -29,6 +36,9 @@ export async function getProjects(): Promise<ProjectMeta[]> {
 export async function createProject(name: string): Promise<string> {
   const { data: userData } = await supabase.auth.getUser();
   if (!userData?.user) throw new Error('Not authenticated');
+
+  // Ensure public.users profile exists
+  await ensureUserProfileExists(userData.user.id);
 
   const { data, error } = await supabase
     .from('projects')
@@ -72,7 +82,8 @@ export async function getProjectData(id: string) {
         quiz: s.quiz?.questions ? s.quiz : { questions: Array.isArray(s.quiz) ? s.quiz : [], incorrect: [], report: "" },
         status: isAnalyzed ? 'analyzed' : 'pending',
         relation: '',
-        memo: s.quiz?.memo || ""
+        memo: s.quiz?.memo || "",
+        method: s.method || 'lite'
       };
     });
   }
@@ -80,8 +91,12 @@ export async function getProjectData(id: string) {
   const { data: userData } = await supabase.auth.getUser();
   let hasPdf = false;
   let hasTranscript = false;
+  let tokens = { purchased: 1400, remaining: 1400 };
 
   if (userData?.user) {
+    await ensureUserProfileExists(userData.user.id);
+    tokens = await getUserTokens(userData.user.id);
+
     const { data: files } = await supabase.storage.from('project-files').list(`${userData.user.id}/${id}`);
     if (files) {
       hasPdf = files.some(f => f.name === 'document.pdf');
@@ -107,7 +122,8 @@ export async function getProjectData(id: string) {
       pagesText: settings.pages_text || [],
       slides: slidesObj,
       hasPdf,
-      hasTranscript
+      hasTranscript,
+      tokens
     }
   };
 }
@@ -145,7 +161,8 @@ export async function saveSlideData(id: string, page: number, data: any) {
     ai_threads: data.aiThreads || [],
     image_overview: data.imageOverview || null,
     qna_summary: data.conversationSummary || null,
-    quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "" }
+    quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "" },
+    method: data.method || 'lite'
   };
 
   if (data.input_tokens !== undefined) upsertPayload.input_tokens = data.input_tokens;
@@ -202,3 +219,31 @@ export async function saveProjectPagesText(id: string, pagesText: any[]) {
     await supabase.from('projects').update({ settings }).eq('id', id);
   }
 }
+
+/**
+ * 토큰 차감 Server Action
+ */
+export async function deductTokensAction(method: 'lite' | 'deep', count: number = 1) {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) throw new Error("로그인이 필요합니다.");
+  return await deductTokens(userData.user.id, method, count);
+}
+
+/**
+ * 유저 토큰 잔액 조회 Server Action
+ */
+export async function getUserTokensAction() {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) return { purchased: 0, remaining: 0 };
+  return await getUserTokens(userData.user.id);
+}
+
+/**
+ * 유저 토큰 데모 충전 Server Action
+ */
+export async function rechargeTokensAction(amount: number = 1400) {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) throw new Error("로그인이 필요합니다.");
+  return await rechargeTokens(userData.user.id, amount);
+}
+

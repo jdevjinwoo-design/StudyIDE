@@ -75,6 +75,10 @@ interface SlideStore {
   addApiLog: (log: any) => void;
   clearApiLogs: () => void;
 
+  // Tokens Integration
+  tokens: { purchased: number; remaining: number };
+  setTokens: (tokens: { purchased: number; remaining: number }) => void;
+
   // Project Integration
   activeProjectId: string | null;
   setActiveProjectId: (id: string | null) => void;
@@ -114,12 +118,14 @@ export const useSlideStore = create<SlideStore>((set) => ({
   pipelineStatusDetail: "대기 중",
   apiKey: "",
   analysisMode: 'lite',
-  setAnalysisMode: (mode) => {},
+  setAnalysisMode: (mode) => set({ analysisMode: mode }),
   targetLanguage: '한국어',
   setTargetLanguage: (lang) => set({ targetLanguage: lang }),
   apiLogs: [],
   addApiLog: (log) => set((state) => ({ apiLogs: [...state.apiLogs, { ...log, timestamp: new Date().toISOString() }] })),
   clearApiLogs: () => set({ apiLogs: [] }),
+  tokens: { purchased: 1400, remaining: 1400 },
+  setTokens: (toks) => set({ tokens: toks }),
   hasSourcePdf: false,
   setHasSourcePdf: (val) => set({ hasSourcePdf: val }),
   hasSourceTranscript: false,
@@ -142,7 +148,8 @@ export const useSlideStore = create<SlideStore>((set) => ({
       slidesData: slides,
       hasSourcePdf: data.hasPdf || false,
       hasSourceTranscript: data.hasTranscript || false,
-      pagesText: data.pagesText || []
+      pagesText: data.pagesText || [],
+      tokens: data.tokens || { purchased: 1400, remaining: 1400 }
     });
   },
 

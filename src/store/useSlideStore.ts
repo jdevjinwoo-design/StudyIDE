@@ -42,6 +42,7 @@ export interface SlideData {
   output_tokens?: number;
   request?: any;
   response?: any;
+  method?: string;
 }
 
 export interface SlideText {

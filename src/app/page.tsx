@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { getProjects, createProject } from '@/actions/projectActions';
+import { getProjects, createProject, getUserTokensAction, rechargeTokensAction } from '@/actions/projectActions';
 import { supabase, signOut } from '@/lib/auth';
 import AuthModal from '@/components/AuthModal';
 
@@ -10,14 +10,21 @@ export default function LandingPage() {
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState<any>(null);
+  const [tokens, setTokens] = useState<{ purchased: number; remaining: number } | null>(null);
   const router = useRouter();
 
   const loadDashboard = async () => {
     setLoading(true);
-    getProjects().then(data => {
+    try {
+      const data = await getProjects();
       setProjects(data);
+      const tokenData = await getUserTokensAction();
+      setTokens(tokenData);
+    } catch (err) {
+      console.error("Dashboard Load Error:", err);
+    } finally {
       setLoading(false);
-    });
+    }
   }
 
   useEffect(() => {
@@ -82,6 +89,29 @@ export default function LandingPage() {
             <p className="text-slate-500 mt-2">분석을 진행할 문서 세션을 선택하거나 새로 만드세요.</p>
           </div>
           <div className="flex items-center gap-4">
+              {tokens && (
+                <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2 shadow-sm shrink-0">
+                  <i className="fa-solid fa-coins text-amber-500 text-sm animate-pulse"></i>
+                  <span className="text-xs font-bold text-slate-500">나의 토큰:</span>
+                  <span className="text-sm font-extrabold text-amber-600">{tokens.remaining.toLocaleString()}개</span>
+                  <button 
+                    onClick={async () => {
+                      if (confirm("데모용 무료 토큰 1,400개를 충전하시겠습니까?")) {
+                        try {
+                          const res = await rechargeTokensAction(1400);
+                          setTokens({ purchased: res.purchased, remaining: res.remaining });
+                          alert("1,400 토큰이 충전되었습니다!");
+                        } catch (err: any) {
+                          alert(`충전에 실패했습니다: ${err.message}`);
+                        }
+                      }
+                    }}
+                    className="ml-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-[10px] px-2 py-1 rounded-lg transition-colors shadow-sm"
+                  >
+                    충전
+                  </button>
+                </div>
+              )}
               <button 
                 onClick={handleLogout}
                 className="text-slate-500 hover:text-slate-800 px-4 py-2 font-medium transition-colors"

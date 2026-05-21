@@ -17,14 +17,20 @@ export default function PdfViewer() {
   
   // Zoom mode states
   const [isZoomMode, setIsZoomMode] = useState(false);
-  const [zoomScale, setZoomScale] = useState(1.5);
+  const [zoomScale, setZoomScale] = useState(1.0);
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
 
-  const handleEnterZoom = (initialScale: number = 1.5) => {
+  const [touchStartDist, setTouchStartDist] = useState<number | null>(null);
+  const [touchStartScale, setTouchStartScale] = useState<number>(1);
+  const [lastTouchPos, setLastTouchPos] = useState<{ x: number; y: number } | null>(null);
+
+  const handleEnterZoom = (initialScale: number = 1.2) => {
     setZoomScale(initialScale);
     setPanOffset({ x: 0, y: 0 });
     setIsZoomMode(true);
-    logger.info("학습 자료 상세 줌 모드 활성화됨");
+    logger.info("학습 자료 상세 줌 모드 활성화됨 (인플레이스)");
   };
 
   const handleExitZoom = () => {
@@ -128,35 +134,117 @@ export default function PdfViewer() {
     return () => observer.disconnect();
   }, [canvases, setCurrentSlideIndex]);
 
-  // Handle entering Zoom Mode via wheel/pinch on the main scrollable container
+  // Unified Mouse Wheel Zoom & Scale control
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const handleWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) {
-        e.preventDefault();
-        if (e.deltaY < 0) {
-          handleEnterZoom(1.3);
+      // 1. If NOT in zoom mode, listen for Ctrl + Wheel Up to zoom in-place
+      if (!isZoomMode) {
+        if (e.ctrlKey) {
+          e.preventDefault();
+          if (e.deltaY < 0) {
+            handleEnterZoom(1.2);
+          }
         }
+        return;
       }
-    };
 
-    const handleTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) {
-        e.preventDefault();
-        handleEnterZoom(1.3);
-      }
+      // 2. If already in Zoom Mode, hijack ALL scroll inputs
+      e.preventDefault();
+      const zoomFactor = 0.05;
+
+      setZoomScale(prev => {
+        let newScale = prev + (e.deltaY < 0 ? zoomFactor : -zoomFactor);
+        newScale = Math.max(1.0, Math.min(newScale, 4.0));
+        
+        if (newScale <= 1.01) {
+          // Exit zoom mode when scale returns to 1x
+          setTimeout(() => handleExitZoom(), 0);
+          return 1.0;
+        }
+        return newScale;
+      });
     };
 
     container.addEventListener('wheel', handleWheel, { passive: false });
-    container.addEventListener('touchstart', handleTouchStart, { passive: false });
-
     return () => {
       container.removeEventListener('wheel', handleWheel);
-      container.removeEventListener('touchstart', handleTouchStart);
     };
-  }, []);
+  }, [isZoomMode]);
+
+  // Mouse drag handlers for Panning
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (!isZoomMode) return;
+    e.preventDefault();
+    setIsDragging(true);
+    setDragStart({ x: e.clientX - panOffset.x, y: e.clientY - panOffset.y });
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!isDragging || !isZoomMode) return;
+    setPanOffset({
+      x: e.clientX - dragStart.x,
+      y: e.clientY - dragStart.y
+    });
+  };
+
+  const handleMouseUp = () => {
+    setIsDragging(false);
+  };
+
+  // Touch handlers for panning & pinch-to-zoom
+  const getTouchDistance = (t1: React.Touch, t2: React.Touch) => {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (!isZoomMode) {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        handleEnterZoom(1.2);
+      }
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      const touch = e.touches[0];
+      setLastTouchPos({ x: touch.clientX, y: touch.clientY });
+    } else if (e.touches.length === 2) {
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      setTouchStartDist(dist);
+      setTouchStartScale(zoomScale);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!isZoomMode) return;
+
+    if (e.touches.length === 1 && lastTouchPos) {
+      const touch = e.touches[0];
+      const dx = touch.clientX - lastTouchPos.x;
+      const dy = touch.clientY - lastTouchPos.y;
+      setPanOffset(prev => ({
+        x: prev.x + dx,
+        y: prev.y + dy
+      }));
+      setLastTouchPos({ x: touch.clientX, y: touch.clientY });
+    } else if (e.touches.length === 2 && touchStartDist !== null) {
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      const factor = dist / touchStartDist;
+      let newScale = touchStartScale * factor;
+      newScale = Math.max(1.0, Math.min(newScale, 4.0));
+      setZoomScale(newScale);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    setTouchStartDist(null);
+    setLastTouchPos(null);
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -239,7 +327,22 @@ export default function PdfViewer() {
             </div>
         </div>
 
-        <div ref={containerRef} id="pdf-scroll-container" className="flex-1 overflow-y-auto p-6 flex flex-col items-center relative bg-slate-100/50">
+        <div 
+          ref={containerRef} 
+          id="pdf-scroll-container" 
+          className={`flex-1 p-6 flex flex-col items-center relative bg-slate-100/50 transition-all ${
+            isZoomMode 
+              ? 'overflow-hidden cursor-grab active:cursor-grabbing select-none' 
+              : 'overflow-y-auto'
+          }`}
+          onMouseDown={isZoomMode ? handleMouseDown : undefined}
+          onMouseMove={isZoomMode ? handleMouseMove : undefined}
+          onMouseUp={isZoomMode ? handleMouseUp : undefined}
+          onMouseLeave={isZoomMode ? handleMouseUp : undefined}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+        >
             <input type="file" ref={fileInputRef} accept="application/pdf" className="hidden" onChange={handleFileUpload} />
 
             {totalPages === 0 && !isRendering && (
@@ -288,7 +391,12 @@ export default function PdfViewer() {
                 </div>
             )}
 
-            <div className="w-full flex-col items-center">
+            <div 
+              className="w-full flex flex-col items-center transition-transform duration-75 ease-out origin-center"
+              style={{
+                transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
+              }}
+            >
                {canvases.map(pageNum => (
                  <PdfCanvas 
                    key={pageNum} 
@@ -301,16 +409,63 @@ export default function PdfViewer() {
             {totalPages !== 0 && <div className="h-10 w-full shrink-0"></div>}
         </div>
 
-        {/* 스마트 인터랙티브 줌 워크스페이스 오버레이 */}
+        {/* 인플레이스 스마트 줌 컨트롤바 (글래스모피즘 라이트 테마) */}
         {isZoomMode && (
-          <ZoomOverlay
-            pageNum={currentSlideIndex}
-            onClose={handleExitZoom}
-            scale={zoomScale}
-            setScale={setZoomScale}
-            panOffset={panOffset}
-            setPanOffset={setPanOffset}
-          />
+          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30">
+            <div className="bg-white/90 backdrop-blur-md border border-slate-200 px-6 py-3 rounded-full flex items-center gap-4 shadow-2xl transition-all duration-300 hover:bg-white hover:border-slate-300">
+              <div className="text-slate-700 text-xs font-extrabold select-none tracking-wide">
+                {Math.round(zoomScale * 100)}%
+              </div>
+
+              <div className="h-4 w-[1px] bg-slate-200" />
+
+              {/* Zoom Out */}
+              <button
+                onClick={() => {
+                  const newScale = Math.max(1.0, zoomScale - 0.25);
+                  if (newScale <= 1.0) handleExitZoom();
+                  else setZoomScale(newScale);
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 transition-all active:scale-95"
+                title="축소 (Zoom Out)"
+              >
+                <i className="fa-solid fa-minus text-xs"></i>
+              </button>
+
+              {/* Reset */}
+              <button
+                onClick={() => {
+                  setZoomScale(1.5);
+                  setPanOffset({ x: 0, y: 0 });
+                }}
+                className="px-3 py-1 rounded-full bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 flex items-center justify-center text-xs font-bold transition-all active:scale-95"
+                title="1.5배율 초기화"
+              >
+                1.5x 리셋
+              </button>
+
+              {/* Zoom In */}
+              <button
+                onClick={() => {
+                  setZoomScale(Math.min(4.0, zoomScale + 0.25));
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center text-slate-600 transition-all active:scale-95"
+                title="확대 (Zoom In)"
+              >
+                <i className="fa-solid fa-plus text-xs"></i>
+              </button>
+
+              <div className="h-4 w-[1px] bg-slate-200" />
+
+              {/* Exit */}
+              <button
+                onClick={handleExitZoom}
+                className="px-4 py-1.5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center text-xs font-bold transition-all active:scale-95 shadow-lg shadow-red-500/20"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
         )}
     </div>
   );
@@ -319,12 +474,10 @@ export default function PdfViewer() {
 function PdfCanvas({ 
   pageNum, 
   isActive, 
-  zoomScale = 1.0, 
   onDoubleClick 
 }: { 
   pageNum: number; 
   isActive: boolean; 
-  zoomScale?: number; 
   onDoubleClick?: () => void; 
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -375,264 +528,8 @@ function PdfCanvas({
               ref={canvasRef}
               data-page={pageNum}
               className={`max-w-[95%] h-auto shadow-[0_10px_30px_rgba(0,0,0,0.1)] bg-white border-2 transition-all duration-300 pdf-page-canvas rounded-xl cursor-pointer hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.15)] ${isActive ? 'ring-4 ring-blue-500 border-transparent' : 'border-slate-300'}`}
-              style={{ transform: `scale(${zoomScale})`, transformOrigin: 'top center' }}
               onClick={() => canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
           ></canvas>
       </div>
-  );
-}
-
-interface ZoomOverlayProps {
-  pageNum: number;
-  onClose: () => void;
-  scale: number;
-  setScale: (s: number) => void;
-  panOffset: { x: number; y: number };
-  setPanOffset: (offset: { x: number; y: number }) => void;
-}
-
-function ZoomOverlay({
-  pageNum,
-  onClose,
-  scale,
-  setScale,
-  panOffset,
-  setPanOffset
-}: ZoomOverlayProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const pdfDoc = useSlideStore(state => state.pdfDoc);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  const [touchStartDist, setTouchStartDist] = useState<number | null>(null);
-  const [touchStartScale, setTouchStartScale] = useState<number>(1);
-  const [lastTouchPos, setLastTouchPos] = useState<{ x: number, y: number } | null>(null);
-
-  useEffect(() => {
-    let renderTask: any;
-    let isCancelled = false;
-
-    if (pdfDoc && canvasRef.current) {
-      const fetchPage = async () => {
-        const page = await pdfDoc.getPage(pageNum);
-        if (isCancelled) return;
-        
-        // Render at 2.5x resolution to make zoomed text extremely crisp
-        const viewport = page.getViewport({ scale: 2.5 });
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
-
-        // Set style width and height to fit the viewport nicely
-        const container = containerRef.current;
-        if (container) {
-          const containerWidth = container.clientWidth;
-          const containerHeight = container.clientHeight;
-          
-          // Calculate scale to fit page inside container
-          const widthScale = (containerWidth * 0.8) / viewport.width;
-          const heightScale = (containerHeight * 0.8) / viewport.height;
-          const fitScale = Math.min(widthScale, heightScale);
-          
-          canvas.style.width = `${viewport.width * fitScale}px`;
-          canvas.style.height = `${viewport.height * fitScale}px`;
-        }
-
-        renderTask = page.render({ canvasContext: ctx, viewport });
-        try {
-          await renderTask.promise;
-        } catch (err: any) {
-          if (err.name !== 'RenderingCancelledException') {
-            console.error(err);
-          }
-        }
-      };
-      fetchPage().catch(console.error);
-    }
-
-    return () => {
-      isCancelled = true;
-      if (renderTask) {
-        renderTask.cancel();
-      }
-    };
-  }, [pdfDoc, pageNum]);
-
-  // Event handlers for dragging (panning)
-  const handleMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-    setDragStart({ x: e.clientX - panOffset.x, y: e.clientY - panOffset.y });
-  };
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isDragging) return;
-    setPanOffset({
-      x: e.clientX - dragStart.x,
-      y: e.clientY - dragStart.y
-    });
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  // Wheel zoom
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const zoomFactor = 0.1;
-    let newScale = scale + (e.deltaY < 0 ? zoomFactor : -zoomFactor);
-    newScale = Math.max(1.0, Math.min(newScale, 5));
-    if (newScale <= 1.0) {
-      onClose();
-    } else {
-      setScale(newScale);
-    }
-  };
-
-  // Touch handlers for panning & pinch-to-zoom
-  const getTouchDistance = (t1: React.Touch, t2: React.Touch) => {
-    const dx = t1.clientX - t2.clientX;
-    const dy = t1.clientY - t2.clientY;
-    return Math.sqrt(dx * dx + dy * dy);
-  };
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 1) {
-      const touch = e.touches[0];
-      setLastTouchPos({ x: touch.clientX, y: touch.clientY });
-    } else if (e.touches.length === 2) {
-      const dist = getTouchDistance(e.touches[0], e.touches[1]);
-      setTouchStartDist(dist);
-      setTouchStartScale(scale);
-    }
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (e.touches.length === 1 && lastTouchPos) {
-      const touch = e.touches[0];
-      const dx = touch.clientX - lastTouchPos.x;
-      const dy = touch.clientY - lastTouchPos.y;
-      setPanOffset({
-        x: panOffset.x + dx,
-        y: panOffset.y + dy
-      });
-      setLastTouchPos({ x: touch.clientX, y: touch.clientY });
-    } else if (e.touches.length === 2 && touchStartDist !== null) {
-      const dist = getTouchDistance(e.touches[0], e.touches[1]);
-      const factor = dist / touchStartDist;
-      let newScale = touchStartScale * factor;
-      newScale = Math.max(1.0, Math.min(newScale, 5));
-      setScale(newScale);
-    }
-  };
-
-  const handleTouchEnd = () => {
-    setTouchStartDist(null);
-    setLastTouchPos(null);
-  };
-
-  return (
-    <div 
-      ref={containerRef}
-      className="absolute inset-0 bg-slate-900/90 backdrop-blur-xl z-50 flex flex-col justify-between overflow-hidden select-none"
-      onWheel={handleWheel}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-    >
-      {/* Top Header info */}
-      <div className="flex justify-between items-center p-6 text-white shrink-0 z-10 bg-gradient-to-b from-slate-900/50 to-transparent">
-        <div className="flex items-center gap-2">
-          <span className="bg-blue-500 text-xs px-2.5 py-1 rounded-full font-bold">Zoom Mode</span>
-          <span className="text-sm font-semibold text-slate-300">슬라이드 {pageNum}</span>
-        </div>
-        <button 
-          onClick={onClose}
-          className="w-10 h-10 flex items-center justify-center bg-white/10 hover:bg-red-500/80 rounded-full transition-all duration-200 group border border-white/10"
-        >
-          <i className="fa-solid fa-xmark text-lg group-hover:scale-110"></i>
-        </button>
-      </div>
-
-      {/* Main Workspace */}
-      <div 
-        className="flex-1 w-full relative flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing"
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-      >
-        <canvas
-          ref={canvasRef}
-          className="shadow-[0_20px_50px_rgba(0,0,0,0.5)] bg-white rounded-2xl pointer-events-none transition-transform duration-75 ease-out"
-          style={{
-            transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${scale})`,
-            transformOrigin: 'center center',
-          }}
-        />
-      </div>
-
-      {/* Glassmorphic floating control bar */}
-      <div className="flex justify-center p-8 shrink-0 z-10 bg-gradient-to-t from-slate-900/50 to-transparent">
-        <div className="bg-white/10 backdrop-blur-md border border-white/10 px-6 py-3 rounded-full flex items-center gap-4 shadow-2xl transition-all duration-300 hover:bg-white/15 hover:border-white/20">
-          <div className="text-white text-xs font-bold mr-2 select-none tracking-wide">
-            {Math.round(scale * 100)}%
-          </div>
-
-          <div className="h-4 w-[1px] bg-white/20" />
-
-          {/* Zoom Out */}
-          <button
-            onClick={() => {
-              const newScale = Math.max(1.0, scale - 0.25);
-              if (newScale <= 1.0) onClose();
-              else setScale(newScale);
-            }}
-            className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/20 border border-white/5 flex items-center justify-center text-white transition-all active:scale-95 animate-pulse-once"
-            title="축소 (Zoom Out)"
-          >
-            <i className="fa-solid fa-minus text-xs"></i>
-          </button>
-
-          {/* Reset */}
-          <button
-            onClick={() => {
-              setScale(1.5);
-              setPanOffset({ x: 0, y: 0 });
-            }}
-            className="px-3 py-1 rounded-full bg-blue-500/20 hover:bg-blue-500 text-blue-300 hover:text-white border border-blue-500/30 flex items-center justify-center text-xs font-bold transition-all active:scale-95"
-            title="1.5배율 초기화"
-          >
-            1.5x 리셋
-          </button>
-
-          {/* Zoom In */}
-          <button
-            onClick={() => {
-              setScale(Math.min(5.0, scale + 0.25));
-            }}
-            className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/20 border border-white/5 flex items-center justify-center text-white transition-all active:scale-95"
-            title="확대 (Zoom In)"
-          >
-            <i className="fa-solid fa-plus text-xs"></i>
-          </button>
-
-          <div className="h-4 w-[1px] bg-white/20" />
-
-          {/* Exit */}
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center text-xs font-bold transition-all active:scale-95 shadow-lg shadow-red-500/20"
-          >
-            닫기
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }

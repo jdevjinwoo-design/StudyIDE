@@ -729,6 +729,7 @@ function PdfCanvas({
       >
           <canvas 
               ref={canvasRef}
+              data-page={pageNum}
               className={`max-w-[95%] h-auto shadow-[0_10px_30px_rgba(0,0,0,0.1)] bg-white border-2 transition-all duration-300 pdf-page-canvas rounded-xl cursor-pointer hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.15)] ${isActive ? 'ring-4 ring-blue-500 border-transparent' : 'border-slate-300'}`}
               onClick={() => canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
           ></canvas>

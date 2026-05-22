@@ -210,3 +210,56 @@ export async function rechargeTokens(userId: string, amount: number = 1400) {
     }
 }
 
+/**
+ * 6. 토큰 환불/보상 로직 (분석 실패 시)
+ */
+export async function refundTokens(userId: string, method: 'lite' | 'deep', count: number = 1) {
+    const logRef = `[TOKEN_REFUND: User ${userId.substring(0, 8)} / Method ${method}]`;
+    console.log(`${logRef} Attempting refund for ${count} slide(s)...`);
+
+    try {
+        // 1. DB에서 가장 최신의 단가 조회
+        const { data: costData, error: costErr } = await supabase
+            .from('method_cost')
+            .select('cost')
+            .eq('method', method)
+            .order('changed_date', { ascending: false })
+            .limit(1)
+            .single();
+
+        let cost = ANALYSIS_METHOD_COSTS[method];
+        if (costData && !costErr) {
+            cost = costData.cost;
+        }
+
+        const refundCost = cost * count;
+        console.log(`${logRef} Per slide cost: ${cost}, Total refund: ${refundCost}`);
+
+        // 2. 유저 프로필 조회 및 잔액 환불
+        const user = await ensureUserProfileExists(userId);
+        if (!user) {
+            throw new Error("유저 프로필을 조회할 수 없습니다.");
+        }
+
+        const { error: updateErr } = await supabase
+            .from('users')
+            .update({ remaining_tokens: user.remaining_tokens + refundCost })
+            .eq('id', userId);
+
+        if (updateErr) {
+            console.error(`${logRef} DB update failed:`, updateErr.message);
+            throw new Error(`토큰 환불 처리에 실패했습니다: ${updateErr.message}`);
+        }
+
+        console.log(`${logRef} Successful refund. Old balance: ${user.remaining_tokens}, New balance: ${user.remaining_tokens + refundCost}`);
+        return { 
+            success: true, 
+            refunded: refundCost, 
+            remaining: user.remaining_tokens + refundCost 
+        };
+    } catch (err: any) {
+        console.error(`${logRef} Refund Error:`, err.message);
+        throw err;
+    }
+}
+

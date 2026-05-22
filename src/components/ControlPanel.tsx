@@ -1,7 +1,7 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
-import { uploadProjectTranscript, deductTokensAction, getUserTokensAction, rechargeTokensAction } from '@/actions/projectActions';
+import { uploadProjectTranscript, deductTokensAction, getUserTokensAction, rechargeTokensAction, refundTokensAction } from '@/actions/projectActions';
 import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
 import { useState } from 'react';
@@ -230,6 +230,20 @@ export default function ControlPanel() {
                 }
             }
 
+            const handleSingleSlideRefund = async (pageNo: number) => {
+                try {
+                    const refundResult = await refundTokensAction(currentMode as 'lite' | 'deep', 1);
+                    const currentTokens = useSlideStore.getState().tokens;
+                    useSlideStore.getState().setTokens({
+                        purchased: currentTokens.purchased,
+                        remaining: refundResult.remaining
+                    });
+                    logger.success(`[Slide ${pageNo}] 분석 실패로 1개 슬라이드 분량 토큰 보상 완료 (+${refundResult.refunded} 토큰)`);
+                } catch (refundErr: any) {
+                    logger.error(`[Slide ${pageNo}] 토큰 보상 실패: ${refundErr.message}`);
+                }
+            };
+
             const processSingleSlide = async (slideObj: any) => {
                 const currentIndex = pagesText.findIndex(p => p.page === slideObj.page);
                 const prevSlide = currentIndex > 0 ? pagesText[currentIndex - 1] : null;
@@ -298,10 +312,17 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 }
 
                 let result;
-                if (isTier1()) {
-                    result = await apiManager.executeDirect(phase2Prompt, imageBase64, sharedCacheName);
-                } else {
-                    result = await apiManager.enqueue(phase2Prompt, imageBase64, sharedCacheName);
+                try {
+                    if (isTier1()) {
+                        result = await apiManager.executeDirect(phase2Prompt, imageBase64, sharedCacheName);
+                    } else {
+                        result = await apiManager.enqueue(phase2Prompt, imageBase64, sharedCacheName);
+                    }
+                } catch (apiErr: any) {
+                    logger.error(`[Slide ${slideObj.page}] API 호출 실패: ${apiErr.message}`);
+                    updateSlideData(slideObj.page, { status: 'analyzed', summary: '분석 호출 중 오류가 발생했습니다.' });
+                    await handleSingleSlideRefund(slideObj.page);
+                    return;
                 }
 
                 try {
@@ -344,6 +365,8 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                         }
                     } catch (recoveryErr) {
                         logger.error(`[Slide ${slideObj.page}] 파싱 및 복구 실패`, result.text);
+                        updateSlideData(slideObj.page, { status: 'analyzed', summary: '파싱에 실패했습니다.' });
+                        await handleSingleSlideRefund(slideObj.page);
                     }
                 }
             };

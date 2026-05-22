@@ -6,7 +6,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { apiManager, isTier1 } from '@/services/apiQueue';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
-import { deductTokensAction } from '@/actions/projectActions';
+import { deductTokensAction, refundTokensAction } from '@/actions/projectActions';
 import { ANALYSIS_METHOD_COSTS } from '@/constants/aiModels';
 
 export default function AnalysisPanel() {
@@ -493,11 +493,33 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 } catch (recoveryErr) {
                     console.error(recoveryErr);
                     updateSlideData(slideObj.page, { status: 'analyzed', summary: '파싱에 실패했습니다.' });
+                    try {
+                        const refundResult = await refundTokensAction(currentMode as 'lite' | 'deep', 1);
+                        const curTokens = useSlideStore.getState().tokens;
+                        useSlideStore.getState().setTokens({
+                            purchased: curTokens.purchased,
+                            remaining: refundResult.remaining
+                        });
+                        addLog('success', `분석 파싱 실패로 토큰 보상 완료: +${refundResult.refunded} 토큰 환불 (잔액: ${refundResult.remaining}개)`);
+                    } catch (refundErr: any) {
+                        addLog('error', `토큰 환불 실패: ${refundErr.message}`);
+                    }
                 }
             }
         } catch (error: any) {
             console.error(error);
             updateSlideData(slideIndex, { status: 'analyzed', summary: '재분석 중 오류가 발생했습니다.' });
+            try {
+                const refundResult = await refundTokensAction(currentMode as 'lite' | 'deep', 1);
+                const curTokens = useSlideStore.getState().tokens;
+                useSlideStore.getState().setTokens({
+                    purchased: curTokens.purchased,
+                    remaining: refundResult.remaining
+                });
+                addLog('success', `분석 실행 오류로 토큰 보상 완료: +${refundResult.refunded} 토큰 환불 (잔액: ${refundResult.remaining}개)`);
+            } catch (refundErr: any) {
+                addLog('error', `토큰 환불 실패: ${refundErr.message}`);
+            }
         }
     };
 

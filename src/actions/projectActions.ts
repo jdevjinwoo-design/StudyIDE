@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/auth';
-import { ensureUserProfileExists, getUserTokens, deductTokens, syncMethodCosts, rechargeTokens } from '@/services/tokenService';
+import { ensureUserProfileExists, getUserTokens, deductTokens, syncMethodCosts, rechargeTokens, refundTokens } from '@/services/tokenService';
 
 // Module-level cost sync trigger on import
 syncMethodCosts().catch(e => console.error("[STARTUP_SYNC] Method cost sync failed:", e));
@@ -245,5 +245,14 @@ export async function rechargeTokensAction(amount: number = 1400) {
   const { data: userData } = await supabase.auth.getUser();
   if (!userData?.user) throw new Error("로그인이 필요합니다.");
   return await rechargeTokens(userData.user.id, amount);
+}
+
+/**
+ * 토큰 환불 Server Action
+ */
+export async function refundTokensAction(method: 'lite' | 'deep', count: number = 1) {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) throw new Error("로그인이 필요합니다.");
+  return await refundTokens(userData.user.id, method, count);
 }
 

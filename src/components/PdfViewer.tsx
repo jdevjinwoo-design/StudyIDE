@@ -26,6 +26,7 @@ export default function PdfViewer() {
   const [lastTouchPos, setLastTouchPos] = useState<{ x: number; y: number } | null>(null);
 
   const isExitingRef = useRef(false);
+  const isEnteringRef = useRef(false);
 
   const handleEnterZoom = (initialScale: number = 1.2, centerX?: number, centerY?: number) => {
     const container = containerRef.current;
@@ -34,31 +35,39 @@ export default function PdfViewer() {
     const scrollTop = container.scrollTop;
     const scrollLeft = container.scrollLeft;
 
-    // Reset container scrolls to 0 so transform handles all offset
+    // 1단계: transition을 비활성화하고, 현재 스크롤 위치를 그대로 translate로 상쇄하여 제자리에 고정 (튐 방지)
+    isEnteringRef.current = true;
     container.scrollTop = 0;
     container.scrollLeft = 0;
 
-    let cx = centerX;
-    let cy = centerY;
-
-    if (cx === undefined || cy === undefined) {
-      const rect = container.getBoundingClientRect();
-      cx = rect.width / 2;
-      cy = rect.height / 2;
-    }
-
-    const style = window.getComputedStyle(container);
-    const offsetX = parseFloat(style.paddingLeft) || 0;
-    const offsetY = parseFloat(style.paddingTop) || 0;
-
-    const initialOffset = {
-      x: (cx - offsetX) - (cx - offsetX + scrollLeft) * initialScale,
-      y: (cy - offsetY) - (cy - offsetY + scrollTop) * initialScale
-    };
-
-    setZoom({ scale: initialScale, x: initialOffset.x, y: initialOffset.y });
+    setZoom({ scale: 1.0, x: -scrollLeft, y: -scrollTop });
     setIsZoomMode(true);
     logger.info("학습 자료 상세 줌 모드 활성화됨 (인플레이스)");
+
+    // 2단계: 브라우저가 스크롤 리셋과 scale 1.0 레이아웃을 렌더링하도록 딜레이를 준 후, transition을 켜고 사르르 줌인 수행
+    setTimeout(() => {
+      isEnteringRef.current = false;
+
+      let cx = centerX;
+      let cy = centerY;
+
+      if (cx === undefined || cy === undefined) {
+        const rect = container.getBoundingClientRect();
+        cx = rect.width / 2;
+        cy = rect.height / 2;
+      }
+
+      const style = window.getComputedStyle(container);
+      const offsetX = parseFloat(style.paddingLeft) || 0;
+      const offsetY = parseFloat(style.paddingTop) || 0;
+
+      const initialOffset = {
+        x: (cx - offsetX) - (cx - offsetX + scrollLeft) * initialScale,
+        y: (cy - offsetY) - (cy - offsetY + scrollTop) * initialScale
+      };
+
+      setZoom({ scale: initialScale, x: initialOffset.x, y: initialOffset.y });
+    }, 30);
   };
 
   const handleExitZoom = () => {
@@ -543,7 +552,7 @@ export default function PdfViewer() {
               className="w-full flex flex-col items-center origin-[0_0]"
               style={{
                 transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
-                transition: isDragging || touchStartDist !== null ? 'none' : 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+                transition: isDragging || touchStartDist !== null || isEnteringRef.current ? 'none' : 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             >
                {canvases.map(pageNum => (

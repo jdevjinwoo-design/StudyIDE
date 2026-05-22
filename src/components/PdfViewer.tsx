@@ -81,13 +81,13 @@ export default function PdfViewer() {
     setTimeout(() => {
       const container = containerRef.current;
       if (container) {
-        const activeCanvas = container.querySelector(`[data-page="${currentSlideIndex}"]`) as HTMLElement;
-        if (activeCanvas) {
+        const activeWrapper = container.querySelector(`.pdf-wrapper[data-page="${currentSlideIndex}"]`) as HTMLElement;
+        if (activeWrapper) {
           // transition을 임시 비활성화하기 위해 isEnteringRef 활성화 (style transition: 'none' 적용)
           isEnteringRef.current = true;
 
-          // 현재 슬라이드의 실제 오프셋 탑을 계산하여 화면 중앙에 배치되도록 보정
-          const targetScrollTop = activeCanvas.offsetTop - (container.clientHeight - activeCanvas.clientHeight) / 2;
+          // 현재 슬라이드의 실제 오프셋 탑(컨테이너 기준 절대 높이)을 계산하여 화면 중앙에 배치되도록 보정
+          const targetScrollTop = activeWrapper.offsetTop - (container.clientHeight - activeWrapper.clientHeight) / 2;
 
           // 즉시 스크롤 모드로 복구하고 scrollTop을 즉시 설정
           setIsZoomMode(false);
@@ -722,13 +722,13 @@ function PdfCanvas({
 
   return (
       <div 
+        data-page={pageNum}
         className="pdf-wrapper w-full flex justify-center mb-8 relative group" 
         style={{ transition: 'transform 0.1s ease-out' }}
         onDoubleClick={onDoubleClick}
       >
           <canvas 
               ref={canvasRef}
-              data-page={pageNum}
               className={`max-w-[95%] h-auto shadow-[0_10px_30px_rgba(0,0,0,0.1)] bg-white border-2 transition-all duration-300 pdf-page-canvas rounded-xl cursor-pointer hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.15)] ${isActive ? 'ring-4 ring-blue-500 border-transparent' : 'border-slate-300'}`}
               onClick={() => canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
           ></canvas>

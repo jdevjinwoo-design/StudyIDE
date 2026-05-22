@@ -68,6 +68,8 @@ interface SlideStore {
   pipelineStatusTitle: string;
   pipelineStatusDetail: string;
   apiKey: string;
+  aiProvider: 'gemini' | 'openai';
+  setAiProvider: (provider: 'gemini' | 'openai') => void;
   analysisMode: 'deep' | 'lite';
   setAnalysisMode: (mode: 'deep' | 'lite') => void;
   targetLanguage: string;
@@ -118,6 +120,8 @@ export const useSlideStore = create<SlideStore>((set) => ({
   pipelineStatusTitle: "대기중",
   pipelineStatusDetail: "대기 중",
   apiKey: "",
+  aiProvider: 'gemini',
+  setAiProvider: (provider) => set({ aiProvider: provider }),
   analysisMode: 'lite',
   setAnalysisMode: (mode) => set({ analysisMode: mode }),
   targetLanguage: '한국어',

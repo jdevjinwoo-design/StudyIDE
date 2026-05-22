@@ -4,11 +4,12 @@ import { ensureUserProfileExists, getUserTokens, deductTokens, syncMethodCosts, 
 // Module-level cost sync trigger on import
 syncMethodCosts().catch(e => console.error("[STARTUP_SYNC] Method cost sync failed:", e));
 
-interface ProjectMeta {
+export interface ProjectMeta {
   id: string;
   name: string;
   createdAt: string;
   updatedAt: string;
+  folder?: string;
 }
 
 export async function getProjects(): Promise<ProjectMeta[]> {
@@ -29,20 +30,26 @@ export async function getProjects(): Promise<ProjectMeta[]> {
     id: p.id,
     name: p.title,
     createdAt: p.created_at,
-    updatedAt: (p.settings as any)?.updated_at || p.created_at
+    updatedAt: (p.settings as any)?.updated_at || p.created_at,
+    folder: (p.settings as any)?.folder || undefined
   }));
 }
 
-export async function createProject(name: string): Promise<string> {
+export async function createProject(name: string, folderName?: string): Promise<string> {
   const { data: userData } = await supabase.auth.getUser();
   if (!userData?.user) throw new Error('Not authenticated');
 
   // Ensure public.users profile exists
   await ensureUserProfileExists(userData.user.id);
 
+  const settings: any = { updated_at: new Date().toISOString() };
+  if (folderName && folderName.trim().length > 0) {
+    settings.folder = folderName.trim();
+  }
+
   const { data, error } = await supabase
     .from('projects')
-    .insert({ title: name, user_id: userData.user.id })
+    .insert({ title: name, user_id: userData.user.id, settings })
     .select('id')
     .single();
 
@@ -254,5 +261,37 @@ export async function refundTokensAction(method: 'lite' | 'deep', count: number 
   const { data: userData } = await supabase.auth.getUser();
   if (!userData?.user) throw new Error("로그인이 필요합니다.");
   return await refundTokens(userData.user.id, method, count);
+}
+
+/**
+ * 프로젝트 폴더 지정 Server Action
+ */
+export async function updateProjectFolder(id: string, folderName: string | null) {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData?.user) throw new Error("로그인이 필요합니다.");
+
+  const { data, error } = await supabase
+    .from('projects')
+    .select('settings')
+    .eq('id', id)
+    .single();
+    
+  if (error || !data) throw new Error("프로젝트를 찾을 수 없습니다.");
+  
+  const settings = data.settings as any || {};
+  if (folderName && folderName.trim().length > 0) {
+    settings.folder = folderName.trim();
+  } else {
+    delete settings.folder;
+  }
+  settings.updated_at = new Date().toISOString();
+  
+  const { error: updateError } = await supabase
+    .from('projects')
+    .update({ settings })
+    .eq('id', id);
+    
+  if (updateError) throw new Error("폴더 설정 변경에 실패했습니다: " + updateError.message);
+  return { success: true };
 }
 

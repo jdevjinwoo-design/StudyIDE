@@ -7,58 +7,130 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
     try {
         const body = await req.json();
-        const { prompt, customKey, imageBase64, cacheName } = body;
+        const { prompt, customKey, imageBase64, cacheName, provider } = body;
         
-        // Use provided custom key from control panel, otherwise fallback to local ENV.
-        const apiKey = customKey || process.env.GEMINI_API_KEY;
-        console.log("[AI Generate] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
+        if (provider === 'openai') {
+            const apiKey = customKey || process.env.OPENAI_API_KEY;
+            console.log("[AI Generate OpenAI] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
 
-        if (!apiKey) {
-            return NextResponse.json({ error: "API Key is missing. Apply via ENV or Settings." }, { status: 400 });
-        }
+            if (!apiKey) {
+                return NextResponse.json({ error: "OpenAI API Key is missing. Apply via ENV or Settings." }, { status: 400 });
+            }
 
-        // Context caching is currently supported mainly in gemini-1.5-flash-001 and gemini-1.5-pro-001.
-        // We will default to the standard ANALYSIS model, but if cacheName is present, we must use the model the cache was created with.
-        const modelToUse = cacheName ? "gemini-1.5-flash-001" : AI_MODELS.ANALYSIS;
-        const url = `${API_BASE_URL}/${modelToUse}:generateContent?key=${apiKey}`;
-        
-        const parts: any[] = [];
-        if (imageBase64) {
-            parts.push({
-                inlineData: {
-                    mimeType: "image/jpeg",
-                    data: imageBase64
+            const messages: any[] = [
+                {
+                    role: "system",
+                    content: "You are an educational assistant that helps students summarize slides, generate quizzes, and analyze lecture materials."
                 }
+            ];
+
+            const userContent: any[] = [{ type: "text", text: prompt }];
+
+            if (imageBase64) {
+                userContent.push({
+                    type: "image_url",
+                    image_url: {
+                        url: `data:image/jpeg;base64,${imageBase64}`,
+                        detail: "high"
+                    }
+                });
+            }
+
+            messages.push({
+                role: "user",
+                content: userContent
+            });
+
+            // Omit temperature to avoid 400 Bad Request, as per guide
+            const payload = {
+                model: "gpt-5-mini",
+                messages: messages
+            };
+
+            const response = await fetch("https://api.openai.com/v1/chat/completions", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${apiKey}`
+                },
+                body: JSON.stringify(payload)
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                console.error("[AI Generate OpenAI] Error:", response.status, data);
+                return NextResponse.json({ error: data.error?.message || "OpenAI API Error" }, { status: response.status });
+            }
+
+            const text = data.choices?.[0]?.message?.content;
+            if (!text) {
+                return NextResponse.json({ error: "Empty choice content" }, { status: 500 });
+            }
+
+            const mappedUsage = {
+                promptTokenCount: data.usage?.prompt_tokens || 0,
+                candidatesTokenCount: data.usage?.completion_tokens || 0,
+                totalTokenCount: data.usage?.total_tokens || 0
+            };
+
+            return NextResponse.json({
+                text,
+                usage: mappedUsage
+            });
+
+        } else {
+            // Use provided custom key from control panel, otherwise fallback to local ENV.
+            const apiKey = customKey || process.env.GEMINI_API_KEY;
+            console.log("[AI Generate Gemini] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
+
+            if (!apiKey) {
+                return NextResponse.json({ error: "API Key is missing. Apply via ENV or Settings." }, { status: 400 });
+            }
+
+            // Context caching is currently supported mainly in gemini-1.5-flash-001 and gemini-1.5-pro-001.
+            // We will default to the standard ANALYSIS model, but if cacheName is present, we must use the model the cache was created with.
+            const modelToUse = cacheName ? "gemini-1.5-flash-001" : AI_MODELS.ANALYSIS;
+            const url = `${API_BASE_URL}/${modelToUse}:generateContent?key=${apiKey}`;
+            
+            const parts: any[] = [];
+            if (imageBase64) {
+                parts.push({
+                    inlineData: {
+                        mimeType: "image/jpeg",
+                        data: imageBase64
+                    }
+                });
+            }
+            parts.push({ text: prompt });
+
+            const payload: any = { contents: [{ parts }] };
+            if (cacheName) {
+                payload.cachedContent = cacheName;
+            }
+
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                console.error("[AI Generate] Google API Error:", response.status, data);
+                return NextResponse.json({ error: data.error?.message || "Google API Error" }, { status: response.status });
+            }
+
+            const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (!text) {
+                 return NextResponse.json({ error: "Empty candidate text" }, { status: 500 });
+            }
+            return NextResponse.json({ 
+                text, 
+                usage: data.usageMetadata 
             });
         }
-        parts.push({ text: prompt });
-
-        const payload: any = { contents: [{ parts }] };
-        if (cacheName) {
-            payload.cachedContent = cacheName;
-        }
-
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            console.error("[AI Generate] Google API Error:", response.status, data);
-            return NextResponse.json({ error: data.error?.message || "Google API Error" }, { status: response.status });
-        }
-
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!text) {
-             return NextResponse.json({ error: "Empty candidate text" }, { status: 500 });
-        }
-        return NextResponse.json({ 
-            text, 
-            usage: data.usageMetadata 
-        });
 
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });

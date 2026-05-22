@@ -29,6 +29,13 @@ export default function PdfViewer() {
     const container = containerRef.current;
     if (!container) return;
 
+    const scrollTop = container.scrollTop;
+    const scrollLeft = container.scrollLeft;
+
+    // Reset container scrolls to 0 so transform handles all offset
+    container.scrollTop = 0;
+    container.scrollLeft = 0;
+
     let cx = centerX;
     let cy = centerY;
 
@@ -39,8 +46,8 @@ export default function PdfViewer() {
     }
 
     const initialOffset = {
-      x: cx - cx * initialScale,
-      y: cy - cy * initialScale
+      x: cx - (cx + scrollLeft) * initialScale,
+      y: cy - (cy + scrollTop) * initialScale
     };
 
     setZoom({ scale: initialScale, x: initialOffset.x, y: initialOffset.y });
@@ -52,6 +59,14 @@ export default function PdfViewer() {
     setIsZoomMode(false);
     setZoom({ scale: 1.0, x: 0, y: 0 });
     logger.info("스크롤 보기 모드로 복귀");
+
+    // Smoothly scroll the active canvas back into view
+    setTimeout(() => {
+      const activeCanvas = containerRef.current?.querySelector(`[data-page="${currentSlideIndex}"]`);
+      if (activeCanvas) {
+        activeCanvas.scrollIntoView({ block: 'center' });
+      }
+    }, 50);
   };
 
   const adjustZoomScaleWithCenter = (newScale: number, centerX?: number, centerY?: number) => {
@@ -191,27 +206,30 @@ export default function PdfViewer() {
         const mouseX = e.clientX - rect.left;
         const mouseY = e.clientY - rect.top;
 
-        const zoomFactor = 0.04;
-        const scaleDelta = e.deltaY < 0 ? zoomFactor : -zoomFactor;
+        const scrollTop = container.scrollTop;
+        const scrollLeft = container.scrollLeft;
+
+        // Smooth zoom proportional to speed, clamped to a reasonable range
+        const scaleDelta = -e.deltaY * 0.002;
+
+        if (!isZoomMode) {
+          // Enter zoom mode immediately if wheeling up (pinching in)
+          if (e.deltaY < 0) {
+            container.scrollTop = 0;
+            container.scrollLeft = 0;
+            const initialScale = 1.05;
+            const initialOffset = {
+              x: mouseX - (mouseX + scrollLeft) * initialScale,
+              y: mouseY - (mouseY + scrollTop) * initialScale
+            };
+            setIsZoomMode(true);
+            setZoom({ scale: initialScale, x: initialOffset.x, y: initialOffset.y });
+            logger.info("학습 자료 상세 줌 모드 활성화됨 (인플레이스)");
+          }
+          return;
+        }
 
         setZoom(prev => {
-          if (!isZoomMode) {
-            // Enter zoom mode immediately if wheeling up
-            if (e.deltaY < 0) {
-              const initialScale = 1.15;
-              const initialOffset = {
-                x: mouseX - mouseX * initialScale,
-                y: mouseY - mouseY * initialScale
-              };
-              setTimeout(() => {
-                setIsZoomMode(true);
-                logger.info("학습 자료 상세 줌 모드 활성화됨 (인플레이스)");
-              }, 0);
-              return { scale: initialScale, x: initialOffset.x, y: initialOffset.y };
-            }
-            return prev;
-          }
-
           const nextScale = Math.max(1.0, Math.min(prev.scale + scaleDelta, 4.0));
           if (nextScale <= 1.01) {
             setTimeout(() => handleExitZoom(), 0);
@@ -236,8 +254,7 @@ export default function PdfViewer() {
         const mouseX = e.clientX - rect.left;
         const mouseY = e.clientY - rect.top;
 
-        const zoomFactor = 0.04;
-        const scaleDelta = e.deltaY < 0 ? zoomFactor : -zoomFactor;
+        const scaleDelta = -e.deltaY * 0.002;
 
         setZoom(prev => {
           const nextScale = Math.max(1.0, Math.min(prev.scale + scaleDelta, 4.0));
@@ -260,7 +277,7 @@ export default function PdfViewer() {
     return () => {
       container.removeEventListener('wheel', handleWheel);
     };
-  }, [isZoomMode]);
+  }, [isZoomMode, currentSlideIndex]);
 
   // Mouse drag handlers for Panning
   const handleMouseDown = (e: React.MouseEvent) => {

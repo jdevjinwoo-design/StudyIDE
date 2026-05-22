@@ -6,10 +6,127 @@ export const runtime = 'edge';
 export async function POST(req: Request) {
     try {
         const body = await req.json();
-        const { prompt, customKey, imageBase64 } = body;
+        const { prompt, customKey, imageBase64, provider } = body;
         
+        if (provider === 'openai') {
+            const apiKey = customKey || process.env.OPENAI_API_KEY;
+            console.log("[AI Stream OpenAI] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
+
+            if (!apiKey) {
+                return NextResponse.json({ error: "OpenAI API Key is missing." }, { status: 400 });
+            }
+
+            const messages: any[] = [
+                {
+                    role: "system",
+                    content: "You are an educational assistant that helps students summarize slides, generate quizzes, and analyze lecture materials."
+                }
+            ];
+
+            const userContent: any[] = [{ type: "text", text: prompt }];
+            if (imageBase64) {
+                userContent.push({
+                    type: "image_url",
+                    image_url: {
+                        url: `data:image/jpeg;base64,${imageBase64}`,
+                        detail: "high"
+                    }
+                });
+            }
+            messages.push({ role: "user", content: userContent });
+
+            const payload = {
+                model: "gpt-5-mini",
+                messages: messages,
+                stream: true
+            };
+
+            const response = await fetch("https://api.openai.com/v1/chat/completions", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiKey}`
+                },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({}));
+                console.error("[AI Stream OpenAI] Error:", response.status, errData);
+                return NextResponse.json({ error: errData.error?.message || "OpenAI API Error" }, { status: response.status });
+            }
+
+            const { readable, writable } = new TransformStream();
+            const writer = writable.getWriter();
+            const reader = response.body?.getReader();
+
+            if (!reader) {
+                return NextResponse.json({ error: "Failed to read from OpenAI stream" }, { status: 500 });
+            }
+
+            (async () => {
+                const decoder = new TextDecoder();
+                const encoder = new TextEncoder();
+                let buffer = "";
+
+                try {
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+
+                        buffer += decoder.decode(value, { stream: true });
+                        const lines = buffer.split('\n');
+                        buffer = lines.pop() || '';
+
+                        for (const line of lines) {
+                            const trimmedLine = line.trim();
+                            if (trimmedLine.startsWith('data: ')) {
+                                const dataStr = trimmedLine.substring(6);
+                                if (dataStr === '[DONE]') continue;
+                                try {
+                                    const dataObj = JSON.parse(dataStr);
+                                    const textChunk = dataObj.choices?.[0]?.delta?.content;
+                                    if (textChunk) {
+                                        await writer.write(encoder.encode(textChunk));
+                                    }
+                                } catch (e) {
+                                    // ignore incomplete chunk
+                                }
+                            }
+                        }
+                    }
+
+                    // process remaining buffer
+                    if (buffer.trim().startsWith('data: ')) {
+                        const dataStr = buffer.trim().substring(6);
+                        if (dataStr !== '[DONE]') {
+                            try {
+                                const dataObj = JSON.parse(dataStr);
+                                const textChunk = dataObj.choices?.[0]?.delta?.content;
+                                if (textChunk) {
+                                    await writer.write(encoder.encode(textChunk));
+                                }
+                            } catch (e) {}
+                        }
+                    }
+                } catch (err) {
+                    console.error("[Server Stream OpenAI] Error during pumping:", err);
+                } finally {
+                    writer.close();
+                }
+            })();
+
+            return new Response(readable, {
+                headers: {
+                    'Content-Type': 'text/plain; charset=utf-8',
+                    'Cache-Control': 'no-cache',
+                    'Connection': 'keep-alive',
+                },
+            });
+        }
+
         const apiKey = customKey || process.env.GEMINI_API_KEY;
-        console.log("[AI Stream] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
+        console.log("[AI Stream Gemini] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
 
         if (!apiKey) {
             return NextResponse.json({ error: "API Key is missing." }, { status: 400 });

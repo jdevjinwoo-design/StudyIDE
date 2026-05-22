@@ -81,6 +81,7 @@ class ApiQueueManager {
      */
     async stream(prompt: string, onChunk: (chunk: string) => void, imageBase64?: string): Promise<string> {
         const customKey = useSlideStore.getState().apiKey;
+        const provider = useSlideStore.getState().aiProvider;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 60000);
 
@@ -88,7 +89,7 @@ class ApiQueueManager {
             const response = await fetch('/api/generate/stream', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt, customKey, imageBase64 }),
+                body: JSON.stringify({ prompt, customKey, imageBase64, provider }),
                 signal: controller.signal
             });
 
@@ -106,8 +107,6 @@ class ApiQueueManager {
             while (true) {
                 const result = await reader.read();
                 if (result.done) {
-                    // 스트림 종료 시 token usage 추출 시도 (Gemini는 스트림 끝에 usageMetadata를 보내기도 함)
-                    // 만약 route.ts에서 usageMetadata를 넘겨주도록 처리했다면 여기서 추출 가능합니다.
                     break;
                 }
 
@@ -127,6 +126,7 @@ class ApiQueueManager {
 
     private async executeFetch(prompt: string, imageBase64?: string, cacheName?: string): Promise<AiResponse> {
         const customKey = useSlideStore.getState().apiKey;
+        const provider = useSlideStore.getState().aiProvider;
 
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 90000);
@@ -135,7 +135,7 @@ class ApiQueueManager {
             const response = await fetch('/api/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ prompt, customKey, imageBase64, cacheName }),
+                body: JSON.stringify({ prompt, customKey, imageBase64, cacheName, provider }),
                 signal: controller.signal
             });
 
@@ -176,10 +176,11 @@ class ApiQueueManager {
         this.totalInputTokens += input;
         this.totalOutputTokens += output;
 
-        // Gemini 1.5 Flash 단가 (1M 토큰당 $0.075 / $0.30)
-        // 환율은 약 1,350원 기준
-        const rateInput = 0.075 / 1000000;
-        const rateOutput = 0.30 / 1000000;
+        const provider = useSlideStore.getState().aiProvider;
+        // Gemini: 1M당 $0.075 / $0.30
+        // OpenAI (gpt-5-mini): 1M당 $0.15 / $0.60
+        const rateInput = provider === 'openai' ? 0.15 / 1000000 : 0.075 / 1000000;
+        const rateOutput = provider === 'openai' ? 0.60 / 1000000 : 0.30 / 1000000;
         const exchangeRate = 1350;
 
         const currentInputCost = input * rateInput * exchangeRate;
@@ -190,7 +191,7 @@ class ApiQueueManager {
         const sessionOutputCost = this.totalOutputTokens * rateOutput * exchangeRate;
         const sessionTotal = sessionInputCost + sessionOutputCost;
 
-        console.group("%c💰 Gemini AI 비용 레포트", "color: #00ff00; font-weight: bold; border-left: 4px solid #00ff00; padding: 2px 10px;");
+        console.group(`%c💰 ${provider === 'openai' ? 'OpenAI (gpt-5-mini)' : 'Google Gemini'} AI 비용 레포트`, "color: #00ff00; font-weight: bold; border-left: 4px solid #00ff00; padding: 2px 10px;");
         console.log(`[이번 요청] %cInput: ${input.toLocaleString()} %c/ %cOutput: ${output.toLocaleString()}`, "color: #44aaff", "color: #888", "color: #ffaaff");
         console.log(`[이번 비용] %c약 ${currentTotal.toFixed(2)}원`, "color: #00ff00; font-weight: bold;");
         console.log(`[세션 누적] Input: ${this.totalInputTokens.toLocaleString()} / Output: ${this.totalOutputTokens.toLocaleString()}`);

@@ -20,7 +20,7 @@ export async function POST(req: Request) {
             const messages: any[] = [
                 {
                     role: "system",
-                    content: "You are an educational assistant that helps students summarize slides, generate quizzes, and analyze lecture materials."
+                    content: "You are an educational assistant that helps students summarize slides, generate quizzes, and analyze lecture materials. Please explain everything clearly and warmly in polite Korean style (using sentences ending with '~습니다', '~입니다'). Do NOT use informal language, short talk, or nominalized endings (like '~음', '~함'). Maintain a respectful, supportive, and friendly tone."
                 }
             ];
 

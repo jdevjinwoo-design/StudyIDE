@@ -74,21 +74,43 @@ export default function PdfViewer() {
     if (isExitingRef.current) return;
     isExitingRef.current = true;
 
+    // 1단계: 줌 아웃 축소 시작 (스케일 1.0으로 복귀)
     setZoom({ scale: 1.0, x: 0, y: 0 });
     
-    // Wait for the transition to finish before restoring scroll mode
+    // 2단계: 0.2초 트랜지션이 끝난 뒤 스크롤 모드로 전환할 때 튐 방지 처리
     setTimeout(() => {
-      setIsZoomMode(false);
-      isExitingRef.current = false;
-      logger.info("스크롤 보기 모드로 복귀");
-
-      // Smoothly scroll the active canvas back into view
-      setTimeout(() => {
-        const activeCanvas = containerRef.current?.querySelector(`[data-page="${currentSlideIndex}"]`);
+      const container = containerRef.current;
+      if (container) {
+        const activeCanvas = container.querySelector(`[data-page="${currentSlideIndex}"]`) as HTMLElement;
         if (activeCanvas) {
-          activeCanvas.scrollIntoView({ block: 'center' });
+          // transition을 임시 비활성화하기 위해 isEnteringRef 활성화 (style transition: 'none' 적용)
+          isEnteringRef.current = true;
+
+          // 현재 슬라이드의 실제 오프셋 탑을 계산하여 화면 중앙에 배치되도록 보정
+          const targetScrollTop = activeCanvas.offsetTop - (container.clientHeight - activeCanvas.clientHeight) / 2;
+
+          // 즉시 스크롤 모드로 복구하고 scrollTop을 즉시 설정
+          setIsZoomMode(false);
+          
+          // DOM 렌더링 프레임 직후 즉시 스크롤 배치 (0ms)
+          requestAnimationFrame(() => {
+            container.scrollTop = Math.max(0, targetScrollTop);
+            
+            // 레이아웃이 완전히 고정된 후 transition 복구를 위해 플래그 해제
+            setTimeout(() => {
+              isEnteringRef.current = false;
+              isExitingRef.current = false;
+              logger.info("스크롤 보기 모드로 복귀 완료 (제자리 고정)");
+            }, 50);
+          });
+        } else {
+          setIsZoomMode(false);
+          isExitingRef.current = false;
         }
-      }, 50);
+      } else {
+        setIsZoomMode(false);
+        isExitingRef.current = false;
+      }
     }, 200); // Matches the 0.2s CSS transition
   };
 

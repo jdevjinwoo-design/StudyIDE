@@ -87,7 +87,20 @@ export default function ControlPanel() {
 
         const sData = useSlideStore.getState().slidesData;
         const currentMode = ARBITRARY_SETTINGS.FORCE_LITE_MODE ? 'lite' : analysisMode;
-        const pendingSlides = pagesText.filter(p => sData[p.page]?.status !== 'analyzed');
+        
+        // 미분석 슬라이드 뿐만 아니라 이전에 실패(⚠️ 또는 에러 문구)했던 슬라이드도 다시 일괄 분석 대상에 포함시킵니다.
+        const pendingSlides = pagesText.filter(p => {
+            const d = sData[p.page];
+            if (!d) return true;
+            if (d.status !== 'analyzed') return true;
+            
+            const hasError = d.summary.includes('⚠️') || 
+                             d.summary.includes('실패했습니다') || 
+                             d.summary.includes('오류가 발생했습니다') ||
+                             d.summary.includes('실패') || 
+                             d.summary.includes('파싱');
+            return hasError;
+        });
 
         if (pendingSlides.length === 0) {
             alert("모든 슬라이드가 이미 분석되어 있습니다. 추가 작업이 없습니다.");
@@ -320,7 +333,11 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     }
                 } catch (apiErr: any) {
                     logger.error(`[Slide ${slideObj.page}] API 호출 실패: ${apiErr.message}`);
-                    updateSlideData(slideObj.page, { status: 'analyzed', summary: '분석 호출 중 오류가 발생했습니다.' });
+                    // status를 pending(미완료)으로 롤백하여 다시 시도할 수 있게 처리
+                    updateSlideData(slideObj.page, { 
+                        status: 'pending', 
+                        summary: `⚠️ 분석 중 API 호출에 실패했습니다. 다시 시도해 주세요.\n\n*(상세 정보: ${apiErr.message})*` 
+                    });
                     await handleSingleSlideRefund(slideObj.page);
                     return;
                 }
@@ -363,9 +380,13 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                         } else {
                             throw new Error("정규식 복구 실패");
                         }
-                    } catch (recoveryErr) {
+                    } catch (recoveryErr: any) {
                         logger.error(`[Slide ${slideObj.page}] 파싱 및 복구 실패`, result.text);
-                        updateSlideData(slideObj.page, { status: 'analyzed', summary: '파싱에 실패했습니다.' });
+                        // status를 pending(미완료)으로 롤백하여 다시 시도할 수 있게 처리
+                        updateSlideData(slideObj.page, { 
+                            status: 'pending', 
+                            summary: `⚠️ 분석 결과를 구조화된 데이터로 파싱하는 데 실패했습니다. 다시 시도해 주세요.\n\n*(상세 정보: ${recoveryErr?.message || 'JSON 추출 오류'})*` 
+                        });
                         await handleSingleSlideRefund(slideObj.page);
                     }
                 }

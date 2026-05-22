@@ -490,9 +490,13 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                     } else {
                         throw new Error("정규식 복구 실패");
                     }
-                } catch (recoveryErr) {
+                } catch (recoveryErr: any) {
                     console.error(recoveryErr);
-                    updateSlideData(slideObj.page, { status: 'analyzed', summary: '파싱에 실패했습니다.' });
+                    // status를 pending(미완료)으로 유지하여 재시도가 가능하도록 처리
+                    updateSlideData(slideObj.page, { 
+                        status: 'pending', 
+                        summary: `⚠️ 분석 결과를 파싱하는 데 실패했습니다. 다시 분석하기를 눌러 시도해 주세요.\n\n*(상세 정보: ${recoveryErr?.message || 'JSON 파싱 오류'})*` 
+                    });
                     try {
                         const refundResult = await refundTokensAction(currentMode as 'lite' | 'deep', 1);
                         const curTokens = useSlideStore.getState().tokens;
@@ -508,7 +512,11 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
             }
         } catch (error: any) {
             console.error(error);
-            updateSlideData(slideIndex, { status: 'analyzed', summary: '재분석 중 오류가 발생했습니다.' });
+            // status를 pending(미완료)으로 유지하여 재시도가 가능하도록 처리
+            updateSlideData(slideIndex, { 
+                status: 'pending', 
+                summary: `⚠️ 슬라이드 분석 중 오류가 발생했습니다. 다시 시도해 주세요.\n\n*(상세 정보: ${error?.message || 'API 통신 장애'})*` 
+            });
             try {
                 const refundResult = await refundTokensAction(currentMode as 'lite' | 'deep', 1);
                 const curTokens = useSlideStore.getState().tokens;

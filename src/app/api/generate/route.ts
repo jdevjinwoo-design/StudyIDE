@@ -9,7 +9,7 @@ export async function POST(req: Request) {
         const body = await req.json();
         const { prompt, customKey, imageBase64, cacheName, provider } = body;
         
-        if (provider === 'openai') {
+        if (provider === 'openai' || provider === 'gpt') {
             const apiKey = customKey || process.env.OPENAI_API_KEY;
             console.log("[AI Generate OpenAI] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
 

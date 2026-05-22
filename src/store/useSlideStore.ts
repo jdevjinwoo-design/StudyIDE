@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import * as pdfjsLib from 'pdfjs-dist';
 import { saveSlideData, saveGlobalOverview, saveProjectPagesText, saveThread } from '@/actions/projectActions';
+import { ACTIVE_AI_PROVIDER } from '@/constants/aiModels';
 
 export interface LogEntry {
   id: string;
@@ -68,8 +69,8 @@ interface SlideStore {
   pipelineStatusTitle: string;
   pipelineStatusDetail: string;
   apiKey: string;
-  aiProvider: 'gemini' | 'openai';
-  setAiProvider: (provider: 'gemini' | 'openai') => void;
+  aiProvider: 'gemini' | 'gpt';
+  setAiProvider: (provider: 'gemini' | 'gpt') => void;
   analysisMode: 'deep' | 'lite';
   setAnalysisMode: (mode: 'deep' | 'lite') => void;
   targetLanguage: string;
@@ -120,7 +121,7 @@ export const useSlideStore = create<SlideStore>((set) => ({
   pipelineStatusTitle: "대기중",
   pipelineStatusDetail: "대기 중",
   apiKey: "",
-  aiProvider: 'gemini',
+  aiProvider: ACTIVE_AI_PROVIDER,
   setAiProvider: (provider) => set({ aiProvider: provider }),
   analysisMode: 'lite',
   setAnalysisMode: (mode) => set({ analysisMode: mode }),

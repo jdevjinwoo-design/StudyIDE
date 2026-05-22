@@ -15,7 +15,7 @@ export default function ControlPanel() {
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
         setPipelineStatus, setGlobalOverview, updateSlideData, activeProjectId,
         hasSourceTranscript, setHasSourceTranscript, analysisMode, setAnalysisMode,
-        targetLanguage, setTargetLanguage, tokens, setTokens, aiProvider, setAiProvider
+        targetLanguage, setTargetLanguage, tokens, setTokens, aiProvider
     } = useSlideStore();
 
     const [isExporting, setIsExporting] = useState(false);
@@ -545,25 +545,6 @@ ${slideFullData}`;
                     />
                 </div>
 
-                {/* AI 엔진 선택 */}
-                <div className="bg-slate-200/60 p-1 rounded-xl flex border border-slate-200/80 shadow-inner">
-                    <button
-                        onClick={() => setAiProvider('gemini')}
-                        disabled={isPipelineRunning}
-                        className={`flex-1 flex items-center justify-center space-x-1.5 py-2 rounded-lg text-xs font-bold transition-all ${aiProvider === 'gemini' ? 'bg-white text-slate-800 shadow-sm border border-slate-200/10' : 'text-slate-500 hover:text-slate-700'}`}
-                    >
-                        <i className="fa-solid fa-gemini text-orange-500"></i>
-                        <span>Google Gemini</span>
-                    </button>
-                    <button
-                        onClick={() => setAiProvider('openai')}
-                        disabled={isPipelineRunning}
-                        className={`flex-1 flex items-center justify-center space-x-1.5 py-2 rounded-lg text-xs font-bold transition-all ${aiProvider === 'openai' ? 'bg-white text-slate-800 shadow-sm border border-slate-200/10' : 'text-slate-500 hover:text-slate-700'}`}
-                    >
-                        <i className="fa-solid fa-bolt text-violet-600"></i>
-                        <span>GPT-5-mini</span>
-                    </button>
-                </div>
 
                 {/* 2. AI 출력 언어 설정 & 분석 모드 토글 (공간 극대화 Grid Layout) */}
                 <div className="grid grid-cols-2 gap-2">

@@ -25,3 +25,10 @@ export const ANALYSIS_METHOD_COSTS = {
     lite: 20,  // lite 모드 1장당 차감 토큰 수
     deep: 50   // deep 모드 1장당 차감 토큰 수
 };
+
+/**
+ * 활성화된 AI 공급자 설정 ('gemini' 또는 'gpt')
+ * 코드 내에서 언제든지 기본 모델을 변경할 수 있도록 구성했습니다.
+ * 유저 요청에 따라 기본값을 'gpt' (GPT-5-mini)로 지정합니다.
+ */
+export const ACTIVE_AI_PROVIDER: 'gemini' | 'gpt' = 'gpt';

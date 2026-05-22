@@ -25,6 +25,8 @@ export default function PdfViewer() {
   const [touchStartScale, setTouchStartScale] = useState<number>(1);
   const [lastTouchPos, setLastTouchPos] = useState<{ x: number; y: number } | null>(null);
 
+  const isExitingRef = useRef(false);
+
   const handleEnterZoom = (initialScale: number = 1.2, centerX?: number, centerY?: number) => {
     const container = containerRef.current;
     if (!container) return;
@@ -45,9 +47,13 @@ export default function PdfViewer() {
       cy = rect.height / 2;
     }
 
+    const style = window.getComputedStyle(container);
+    const offsetX = parseFloat(style.paddingLeft) || 0;
+    const offsetY = parseFloat(style.paddingTop) || 0;
+
     const initialOffset = {
-      x: cx - (cx + scrollLeft) * initialScale,
-      y: cy - (cy + scrollTop) * initialScale
+      x: (cx - offsetX) - (cx - offsetX + scrollLeft) * initialScale,
+      y: (cy - offsetY) - (cy - offsetY + scrollTop) * initialScale
     };
 
     setZoom({ scale: initialScale, x: initialOffset.x, y: initialOffset.y });
@@ -56,17 +62,25 @@ export default function PdfViewer() {
   };
 
   const handleExitZoom = () => {
-    setIsZoomMode(false);
-    setZoom({ scale: 1.0, x: 0, y: 0 });
-    logger.info("스크롤 보기 모드로 복귀");
+    if (isExitingRef.current) return;
+    isExitingRef.current = true;
 
-    // Smoothly scroll the active canvas back into view
+    setZoom({ scale: 1.0, x: 0, y: 0 });
+    
+    // Wait for the transition to finish before restoring scroll mode
     setTimeout(() => {
-      const activeCanvas = containerRef.current?.querySelector(`[data-page="${currentSlideIndex}"]`);
-      if (activeCanvas) {
-        activeCanvas.scrollIntoView({ block: 'center' });
-      }
-    }, 50);
+      setIsZoomMode(false);
+      isExitingRef.current = false;
+      logger.info("스크롤 보기 모드로 복귀");
+
+      // Smoothly scroll the active canvas back into view
+      setTimeout(() => {
+        const activeCanvas = containerRef.current?.querySelector(`[data-page="${currentSlideIndex}"]`);
+        if (activeCanvas) {
+          activeCanvas.scrollIntoView({ block: 'center' });
+        }
+      }, 50);
+    }, 200); // Matches the 0.2s CSS transition
   };
 
   const adjustZoomScaleWithCenter = (newScale: number, centerX?: number, centerY?: number) => {
@@ -88,12 +102,16 @@ export default function PdfViewer() {
       return;
     }
 
+    const style = window.getComputedStyle(container);
+    const offsetX = parseFloat(style.paddingLeft) || 0;
+    const offsetY = parseFloat(style.paddingTop) || 0;
+
     setZoom(prev => {
       const factor = clampedScale / prev.scale;
       return {
         scale: clampedScale,
-        x: cx! - (cx! - prev.x) * factor,
-        y: cy! - (cy! - prev.y) * factor
+        x: (cx! - offsetX) - (cx! - offsetX - prev.x) * factor,
+        y: (cy! - offsetY) - (cy! - offsetY - prev.y) * factor
       };
     });
   };
@@ -212,6 +230,10 @@ export default function PdfViewer() {
         // Smooth zoom proportional to speed, clamped to a reasonable range
         const scaleDelta = -e.deltaY * 0.002;
 
+        const style = window.getComputedStyle(container);
+        const offsetX = parseFloat(style.paddingLeft) || 0;
+        const offsetY = parseFloat(style.paddingTop) || 0;
+
         if (!isZoomMode) {
           // Enter zoom mode immediately if wheeling up (pinching in)
           if (e.deltaY < 0) {
@@ -219,8 +241,8 @@ export default function PdfViewer() {
             container.scrollLeft = 0;
             const initialScale = 1.05;
             const initialOffset = {
-              x: mouseX - (mouseX + scrollLeft) * initialScale,
-              y: mouseY - (mouseY + scrollTop) * initialScale
+              x: (mouseX - offsetX) - (mouseX - offsetX + scrollLeft) * initialScale,
+              y: (mouseY - offsetY) - (mouseY - offsetY + scrollTop) * initialScale
             };
             setIsZoomMode(true);
             setZoom({ scale: initialScale, x: initialOffset.x, y: initialOffset.y });
@@ -239,8 +261,8 @@ export default function PdfViewer() {
           const factor = nextScale / prev.scale;
           return {
             scale: nextScale,
-            x: mouseX - (mouseX - prev.x) * factor,
-            y: mouseY - (mouseY - prev.y) * factor
+            x: (mouseX - offsetX) - (mouseX - offsetX - prev.x) * factor,
+            y: (mouseY - offsetY) - (mouseY - offsetY - prev.y) * factor
           };
         });
         return;
@@ -256,6 +278,10 @@ export default function PdfViewer() {
 
         const scaleDelta = -e.deltaY * 0.002;
 
+        const style = window.getComputedStyle(container);
+        const offsetX = parseFloat(style.paddingLeft) || 0;
+        const offsetY = parseFloat(style.paddingTop) || 0;
+
         setZoom(prev => {
           const nextScale = Math.max(1.0, Math.min(prev.scale + scaleDelta, 4.0));
           if (nextScale <= 1.01) {
@@ -266,8 +292,8 @@ export default function PdfViewer() {
           const factor = nextScale / prev.scale;
           return {
             scale: nextScale,
-            x: mouseX - (mouseX - prev.x) * factor,
-            y: mouseY - (mouseY - prev.y) * factor
+            x: (mouseX - offsetX) - (mouseX - offsetX - prev.x) * factor,
+            y: (mouseY - offsetY) - (mouseY - offsetY - prev.y) * factor
           };
         });
       }
@@ -517,6 +543,7 @@ export default function PdfViewer() {
               className="w-full flex flex-col items-center origin-[0_0]"
               style={{
                 transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
+                transition: isDragging || touchStartDist !== null ? 'none' : 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             >
                {canvases.map(pageNum => (

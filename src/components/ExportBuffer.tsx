@@ -12,12 +12,13 @@ interface ExportBufferProps {
     slideImg: string | null;
     analysisText: string;
     globalOverview?: string | null;
+    isPdfMode?: boolean;
 }
 
 /**
  * PDF 캡처를 위한 프리미엄 디자인 템플릿
  */
-export const ExportBuffer = ({ projectName, pageNum, slideImg, analysisText, globalOverview }: ExportBufferProps) => {
+export const ExportBuffer = ({ projectName, pageNum, slideImg, analysisText, globalOverview, isPdfMode = true }: ExportBufferProps) => {
     return (
         <div 
             id="pdf-export-buffer"
@@ -73,13 +74,19 @@ export const ExportBuffer = ({ projectName, pageNum, slideImg, analysisText, glo
                 </div>
 
                 {/* Right Column: Analysis Section */}
-                <div className="w-[55%] flex-1 bg-white p-8 rounded-2xl shadow-sm border flex flex-col overflow-hidden" style={{ borderColor: '#f1f5f9' }}>
+                <div 
+                    className={`w-[55%] flex bg-white p-8 rounded-2xl shadow-sm border flex-col ${isPdfMode ? '' : 'overflow-hidden flex-1'}`} 
+                    style={{ borderColor: '#f1f5f9', height: isPdfMode ? 'auto' : '100%' }}
+                >
                     <h3 className="font-black text-xs uppercase tracking-widest mb-4 flex items-center shrink-0" style={{ color: '#4f46e5', letterSpacing: '0.1em' }}>
                         <span className="w-2.5 h-2.5 rounded-full mr-3" style={{ backgroundColor: '#4f46e5' }}></span>
                         Slide Analysis & Key Points
                     </h3>
                     
-                    <div className="prose prose-slate prose-sm max-w-none overflow-y-auto pr-2" style={{ maxHeight: '600px' }}>
+                    <div 
+                        className={`prose prose-slate prose-sm max-w-none pr-2 ${isPdfMode ? '' : 'overflow-y-auto'}`} 
+                        style={{ maxHeight: isPdfMode ? 'none' : '600px' }}
+                    >
                         <ReactMarkdown 
                             remarkPlugins={[remarkMath]} 
                             rehypePlugins={[rehypeKatex]}

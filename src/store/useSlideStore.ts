@@ -69,8 +69,8 @@ interface SlideStore {
   pipelineStatusTitle: string;
   pipelineStatusDetail: string;
   apiKey: string;
-  aiProvider: 'gemini' | 'gpt';
-  setAiProvider: (provider: 'gemini' | 'gpt') => void;
+  aiProvider: 'gemini' | 'gpt' | 'gemma';
+  setAiProvider: (provider: 'gemini' | 'gpt' | 'gemma') => void;
   analysisMode: 'deep' | 'lite';
   setAnalysisMode: (mode: 'deep' | 'lite') => void;
   targetLanguage: string;

@@ -6,6 +6,7 @@ import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
 import { useState } from 'react';
 import { ExportBuffer } from './ExportBuffer';
+import { generateHTMLExportString } from '@/utils/htmlExporter';
 import { ARBITRARY_SETTINGS } from '@/constants/arbitrarySettings';
 import { ANALYSIS_METHOD_COSTS } from '@/constants/aiModels';
 
@@ -15,10 +16,11 @@ export default function ControlPanel() {
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
         setPipelineStatus, setGlobalOverview, updateSlideData, activeProjectId,
         hasSourceTranscript, setHasSourceTranscript, analysisMode, setAnalysisMode,
-        targetLanguage, setTargetLanguage, tokens, setTokens, aiProvider
+        targetLanguage, setTargetLanguage, tokens, setTokens, aiProvider, setAiProvider
     } = useSlideStore();
 
     const [isExporting, setIsExporting] = useState(false);
+    const [isExportingHTML, setIsExportingHTML] = useState(false);
     const [exportData, setExportData] = useState<{
         pageNum: number;
         slideImg: string | null;
@@ -75,6 +77,70 @@ export default function ControlPanel() {
         } finally {
             setIsExporting(false);
             setExportData(null);
+            setPipelineStatus(false, 100, "완료", "리포트 생성이 종료되었습니다.");
+        }
+    };
+
+    const handleExportHTML = async () => {
+        if (totalPages === 0 || !pdfDoc) return;
+
+        const confirmed = confirm(`전체 ${totalPages}장의 HTML 학습 리포트를 생성하시겠습니까?`);
+        if (!confirmed) return;
+
+        setIsExportingHTML(true);
+        setPipelineStatus(true, 0, "HTML 리포트 생성 중", "고해상도 이미지 렌더링 및 HTML 변환 중...");
+
+        try {
+            const slidesList = [];
+
+            for (let i = 0; i < totalPages; i++) {
+                const pageNum = i + 1;
+                setPipelineStatus(true, Math.floor((pageNum / totalPages) * 100), "HTML 리포트 생성 중", `${pageNum} / ${totalPages} 페이지 처리 중...`);
+
+                // 1. 슬라이드 이미지 렌더링 (Scale 2.0 고해상도)
+                const page = await pdfDoc.getPage(pageNum);
+                const viewport = page.getViewport({ scale: 2.0 });
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                await page.render({ canvasContext: ctx!, viewport }).promise;
+                const slideImg = canvas.toDataURL('image/jpeg', 0.95);
+
+                const slideAnalysis = slidesData[pageNum]?.summary || "해당 슬라이드에 대한 분석 데이터가 아직 없습니다.";
+
+                slidesList.push({
+                    pageNum,
+                    slideImg,
+                    analysisText: slideAnalysis
+                });
+            }
+
+            // Generate HTML content
+            const projectNameText = activeProjectId ? `프로젝트 학습 리포트` : "학습 리포트";
+            const htmlContent = generateHTMLExportString(
+                projectNameText,
+                slidesList,
+                globalMetadata.overview
+            );
+
+            // Download file
+            const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', `${projectNameText.replace(/\s+/g, '_')}_정리.html`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            logger.success("프리미엄 HTML 학습 리포트가 성공적으로 생성되었습니다.");
+        } catch (err: any) {
+            logger.error(`HTML 생성 중 오류 발생: ${err.message}`);
+            console.error(err);
+        } finally {
+            setIsExportingHTML(false);
             setPipelineStatus(false, 100, "완료", "리포트 생성이 종료되었습니다.");
         }
     };
@@ -567,6 +633,51 @@ ${slideFullData}`;
                 </div>
 
 
+                {/* AI 엔진 및 모델 선택 */}
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1.5 flex items-center">
+                        <i className="fa-solid fa-microchip text-indigo-600 mr-1.5 animate-pulse"></i>AI 엔진 및 모델 선택
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg">
+                        <button
+                            type="button"
+                            onClick={() => setAiProvider('gpt')}
+                            disabled={isPipelineRunning}
+                            className={`text-[10px] font-bold py-1.5 px-1 rounded-md transition-all ${
+                                aiProvider === 'gpt'
+                                    ? 'bg-white text-slate-800 shadow-sm border border-slate-200/50'
+                                    : 'text-slate-500 hover:text-slate-800 disabled:opacity-50'
+                            }`}
+                        >
+                            GPT-5-mini
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setAiProvider('gemini')}
+                            disabled={isPipelineRunning}
+                            className={`text-[10px] font-bold py-1.5 px-1 rounded-md transition-all ${
+                                aiProvider === 'gemini'
+                                    ? 'bg-white text-slate-800 shadow-sm border border-slate-200/50'
+                                    : 'text-slate-500 hover:text-slate-800 disabled:opacity-50'
+                            }`}
+                        >
+                            Gemini 3
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setAiProvider('gemma')}
+                            disabled={isPipelineRunning}
+                            className={`text-[10px] font-bold py-1.5 px-1 rounded-md transition-all ${
+                                aiProvider === 'gemma'
+                                    ? 'bg-white text-indigo-600 shadow-sm border border-slate-200/50 font-black'
+                                    : 'text-slate-500 hover:text-slate-800 disabled:opacity-50'
+                            }`}
+                        >
+                            Gemma 4
+                        </button>
+                    </div>
+                </div>
+
                 {/* 2. AI 출력 언어 설정 & 분석 모드 토글 (공간 극대화 Grid Layout) */}
                 <div className="grid grid-cols-2 gap-2">
                     <div className="flex flex-col justify-between bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
@@ -675,23 +786,37 @@ ${slideFullData}`;
                     {isPipelineRunning ? " 파이프라인 가동 중..." : (analysisMode === 'lite' ? " 경량(이미지) 분석 파이프라인 가동" : " 프리미엄(텍스트) 분석 파이프라인 가동")}
                 </button>
 
-                {/* 6. PDF 통합 학습 리포트 내보내기 버튼 */}
-                <button
-                    onClick={handleExportPDF}
-                    disabled={isPipelineRunning || isExporting || totalPages === 0}
-                    className="w-full bg-white border border-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm flex justify-center items-center hover:bg-slate-50 disabled:opacity-50"
-                >
-                    {isExporting ? (
-                        <div className="loader mr-2 !border-slate-400 !border-t-transparent" style={{ border: '2px solid #ccc', borderTop: '2px solid #666', borderRadius: '50%', width: '12px', height: '12px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
-                    ) : (
-                        <i className="fa-solid fa-file-export mr-2 text-indigo-500"></i>
-                    )}
-                    {isExporting ? "리포트 생성 중..." : "PDF 통합 학습 리포트 내보내기"}
-                </button>
+                {/* 6. 통합 학습 리포트 내보내기 버튼 */}
+                <div className="grid grid-cols-2 gap-2">
+                    <button
+                        onClick={handleExportPDF}
+                        disabled={isPipelineRunning || isExporting || isExportingHTML || totalPages === 0}
+                        className="bg-white border border-slate-200 text-slate-700 font-bold py-2.5 px-3 rounded-xl text-xs transition-all shadow-sm flex justify-center items-center hover:bg-slate-50 disabled:opacity-50"
+                    >
+                        {isExporting ? (
+                            <div className="loader mr-2 !border-slate-400 !border-t-transparent" style={{ border: '2px solid #ccc', borderTop: '2px solid #666', borderRadius: '50%', width: '12px', height: '12px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
+                        ) : (
+                            <i className="fa-solid fa-file-pdf mr-2 text-red-500"></i>
+                        )}
+                        {isExporting ? "PDF 변환 중..." : "PDF 리포트"}
+                    </button>
+                    <button
+                        onClick={handleExportHTML}
+                        disabled={isPipelineRunning || isExporting || isExportingHTML || totalPages === 0}
+                        className="bg-white border border-slate-200 text-slate-700 font-bold py-2.5 px-3 rounded-xl text-xs transition-all shadow-sm flex justify-center items-center hover:bg-slate-50 disabled:opacity-50"
+                    >
+                        {isExportingHTML ? (
+                            <div className="loader mr-2 !border-slate-400 !border-t-transparent" style={{ border: '2px solid #ccc', borderTop: '2px solid #666', borderRadius: '50%', width: '12px', height: '12px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
+                        ) : (
+                            <i className="fa-solid fa-file-code mr-2 text-indigo-500"></i>
+                        )}
+                        {isExportingHTML ? "HTML 변환 중..." : "HTML 리포트"}
+                    </button>
+                </div>
             </div>
 
-            {/* PDF 캡처를 위한 숨겨진 렌더링 버퍼 */}
-            <div style={{ position: 'fixed', left: '-9999px', top: 0, zIndex: -1 }}>
+            {/* PDF 캡처를 위한 숨겨진 렌더링 버퍼 (짤림 방지를 위해 absolute 및 zIndex 최적화) */}
+            <div style={{ position: 'absolute', left: '-9999px', top: 0, zIndex: -100 }}>
                 {isExporting && exportData && (
                     <ExportBuffer
                         projectName="학습 요약 리포트"
@@ -699,6 +824,7 @@ ${slideFullData}`;
                         slideImg={exportData.slideImg}
                         analysisText={exportData.analysisText}
                         globalOverview={globalMetadata.overview}
+                        isPdfMode={true}
                     />
                 )}
             </div>

@@ -27,8 +27,8 @@ export const ANALYSIS_METHOD_COSTS = {
 };
 
 /**
- * 활성화된 AI 공급자 설정 ('gemini' 또는 'gpt')
+ * 활성화된 AI 공급자 설정 ('gemini' 또는 'gpt' 또는 'gemma')
  * 코드 내에서 언제든지 기본 모델을 변경할 수 있도록 구성했습니다.
- * 유저 요청에 따라 기본값을 'gpt' (GPT-5-mini)로 지정합니다.
+ * 기본값은 'gpt' (GPT-5-mini)이며, 동적 선택이 가능합니다.
  */
-export const ACTIVE_AI_PROVIDER: 'gemini' | 'gpt' = 'gpt';
+export const ACTIVE_AI_PROVIDER: 'gemini' | 'gpt' | 'gemma' = 'gpt';

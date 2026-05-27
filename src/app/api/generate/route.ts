@@ -79,6 +79,65 @@ export async function POST(req: Request) {
                 usage: mappedUsage
             });
 
+        } else if (provider === 'gemma') {
+            const apiKey = customKey || process.env.GEMINI_API_KEY;
+            console.log("[AI Generate Gemma] Key presence:", !!apiKey, "Source:", customKey ? "custom" : "env");
+
+            if (!apiKey) {
+                return NextResponse.json({ error: "Gemini API Key is missing for Gemma 4. Apply via ENV or Settings." }, { status: 400 });
+            }
+
+            const modelToUse = "gemma-4-31b-it";
+            const url = `${API_BASE_URL}/${modelToUse}:generateContent?key=${apiKey}`;
+
+            const parts: any[] = [];
+            if (imageBase64) {
+                parts.push({
+                    inlineData: {
+                        mimeType: "image/jpeg",
+                        data: imageBase64
+                    }
+                });
+            }
+            parts.push({ text: prompt });
+
+            // Create payload with strict systemInstruction & generationConfig
+            const payload: any = {
+                systemInstruction: {
+                    parts: [
+                        {
+                            text: "당신은 교육자료 요약 및 문제 풀이 지원용 인공지능 비서(어시스턴트)입니다. 중요: 당신은 반드시 어떠한 다른 서론이나 끝맺음말, 또는 마크다운 백틱 표기(```json ... ```) 등 추가 텍스트를 절대로 반환하지 마십시오. 오직 완벽하게 유효한 단일 JSON 객체 형식 자체만 반환해야 합니다. 응답 스키마와 필수 요구 필드를 정확하게 준수하여 유효한 JSON을 채우십시오."
+                        }
+                    ]
+                },
+                contents: [{ parts }],
+                generationConfig: {
+                    responseMimeType: "application/json"
+                }
+            };
+
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                console.error("[AI Generate Gemma] Google API Error:", response.status, data);
+                return NextResponse.json({ error: data.error?.message || "Gemma 4 API Error" }, { status: response.status });
+            }
+
+            const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (!text) {
+                 return NextResponse.json({ error: "Empty candidate text from Gemma 4" }, { status: 500 });
+            }
+            return NextResponse.json({ 
+                text, 
+                usage: data.usageMetadata 
+            });
+
         } else {
             // Use provided custom key from control panel, otherwise fallback to local ENV.
             const apiKey = customKey || process.env.GEMINI_API_KEY;

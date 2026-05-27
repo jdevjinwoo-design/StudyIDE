@@ -177,11 +177,23 @@ class ApiQueueManager {
         this.totalOutputTokens += output;
 
         const provider = useSlideStore.getState().aiProvider;
-        // Gemini: 1M당 $0.075 / $0.30
-        // OpenAI (gpt-5-mini): 1M당 $0.15 / $0.60
-        const isGpt = (provider as string) === 'openai' || provider === 'gpt';
-        const rateInput = isGpt ? 0.15 / 1000000 : 0.075 / 1000000;
-        const rateOutput = isGpt ? 0.60 / 1000000 : 0.30 / 1000000;
+        const isGpt = provider === 'gpt';
+        const isGemma = provider === 'gemma';
+
+        let providerName = 'Google Gemini';
+        let rateInput = 0.075 / 1000000;  // Gemini 3 Flash
+        let rateOutput = 0.30 / 1000000;
+
+        if (isGpt) {
+            providerName = 'OpenAI (gpt-5-mini)';
+            rateInput = 0.15 / 1000000;
+            rateOutput = 0.60 / 1000000;
+        } else if (isGemma) {
+            providerName = 'Google Gemma (gemma-4-31b-it)';
+            rateInput = 0.027 / 1000000;  // Gemma 4 가성비 반영
+            rateOutput = 0.10 / 1000000;
+        }
+
         const exchangeRate = 1350;
 
         const currentInputCost = input * rateInput * exchangeRate;
@@ -192,7 +204,7 @@ class ApiQueueManager {
         const sessionOutputCost = this.totalOutputTokens * rateOutput * exchangeRate;
         const sessionTotal = sessionInputCost + sessionOutputCost;
 
-        console.group(`%c💰 ${isGpt ? 'OpenAI (gpt-5-mini)' : 'Google Gemini'} AI 비용 레포트`, "color: #00ff00; font-weight: bold; border-left: 4px solid #00ff00; padding: 2px 10px;");
+        console.group(`%c💰 ${providerName} AI 비용 레포트`, "color: #00ff00; font-weight: bold; border-left: 4px solid #00ff00; padding: 2px 10px;");
         console.log(`[이번 요청] %cInput: ${input.toLocaleString()} %c/ %cOutput: ${output.toLocaleString()}`, "color: #44aaff", "color: #888", "color: #ffaaff");
         console.log(`[이번 비용] %c약 ${currentTotal.toFixed(2)}원`, "color: #00ff00; font-weight: bold;");
         console.log(`[세션 누적] Input: ${this.totalInputTokens.toLocaleString()} / Output: ${this.totalOutputTokens.toLocaleString()}`);

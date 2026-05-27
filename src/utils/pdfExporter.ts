@@ -13,12 +13,21 @@ export const captureAndAddToPDF = async (
     const element = document.getElementById(elementId);
     if (!element) throw new Error("캡처 대상 엘리먼트를 찾지 못했습니다.");
 
-    // html-to-image 캡처 (고해상도)
+    // html-to-image 캡처 (고해상도 및 오프스크린 짤림 방지 옵션 추가)
     const imgData = await htmlToImage.toJpeg(element, {
         quality: 0.95,
         pixelRatio: 2,
         backgroundColor: '#f8fafc',
         cacheBust: true,
+        width: element.offsetWidth,
+        height: element.offsetHeight,
+        style: {
+            transform: 'none',
+            left: '0',
+            top: '0',
+            position: 'static',
+            margin: '0'
+        }
     });
 
     // 캡처된 이미지의 실제 비율 계산

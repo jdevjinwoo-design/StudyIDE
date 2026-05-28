@@ -90,6 +90,9 @@ export async function POST(req: Request) {
             const modelToUse = "gemma-4-31b-it";
             const url = `${API_BASE_URL}/${modelToUse}:generateContent?key=${apiKey}`;
 
+            const systemPromptText = "당신은 교육자료 요약 및 문제 풀이 지원용 인공지능 비서(어시스턴트)입니다. 중요: 당신은 반드시 어떠한 다른 서론이나 끝맺음말, 또는 마크다운 백틱 표기(```json ... ```) 등 추가 텍스트를 절대로 반환하지 마십시오. 오직 완벽하게 유효한 단일 JSON 객체 형식 자체만 반환해야 합니다. 응답 스키마와 필수 요구 필드를 정확하게 준수하여 유효한 JSON을 채우십시오.";
+            const combinedPrompt = `[시스템 지시사항 - 필수 준수]\n${systemPromptText}\n\n[사용자 요청 및 데이터]\n${prompt}`;
+
             const parts: any[] = [];
             if (imageBase64) {
                 parts.push({
@@ -99,14 +102,14 @@ export async function POST(req: Request) {
                     }
                 });
             }
-            parts.push({ text: prompt });
+            parts.push({ text: combinedPrompt });
 
             // Create payload with strict systemInstruction & generationConfig
             const payload: any = {
                 systemInstruction: {
                     parts: [
                         {
-                            text: "당신은 교육자료 요약 및 문제 풀이 지원용 인공지능 비서(어시스턴트)입니다. 중요: 당신은 반드시 어떠한 다른 서론이나 끝맺음말, 또는 마크다운 백틱 표기(```json ... ```) 등 추가 텍스트를 절대로 반환하지 마십시오. 오직 완벽하게 유효한 단일 JSON 객체 형식 자체만 반환해야 합니다. 응답 스키마와 필수 요구 필드를 정확하게 준수하여 유효한 JSON을 채우십시오."
+                            text: systemPromptText
                         }
                     ]
                 },

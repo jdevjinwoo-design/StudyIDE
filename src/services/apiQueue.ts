@@ -4,6 +4,14 @@ const CONFIG = {
     IS_TIER_1: true // Set to true to bypass the 4.5s queue delay and do async burst
 };
 
+export const isTier1 = (): boolean => {
+    const provider = useSlideStore.getState().aiProvider;
+    if (provider === 'gemma') {
+        return false; // Gemma 4 must be run sequentially through the queue to respect the strict 30 RPM / 16K TPM rate limits!
+    }
+    return CONFIG.IS_TIER_1;
+};
+
 export interface AiResponse {
     text: string;
     usage?: {
@@ -22,6 +30,9 @@ class ApiQueueManager {
     private totalInputTokens = 0;
     private totalOutputTokens = 0;
 
+    // Gemma 4 슬라이딩 윈도우 레이트 리미터 기록 (최근 60초)
+    private requestHistory: { timestamp: number; tokens: number }[] = [];
+
     async enqueue(prompt: string, imageBase64?: string, cacheName?: string): Promise<AiResponse> {
         return new Promise((resolve, reject) => {
             this.queue.push({ prompt, imageBase64, cacheName, resolve, reject });
@@ -29,20 +40,78 @@ class ApiQueueManager {
         });
     }
 
+    private logRequest(tokens: number) {
+        this.requestHistory.push({
+            timestamp: Date.now(),
+            tokens: tokens || 2500 // 토큰 정보가 불명확할 시 보수적 추정치(2,500) 사용
+        });
+        this.cleanRequestHistory();
+    }
+
+    private cleanRequestHistory() {
+        const oneMinuteAgo = Date.now() - 60000;
+        this.requestHistory = this.requestHistory.filter(h => h.timestamp > oneMinuteAgo);
+    }
+
+    /**
+     * Gemma 4 전용 분당 30 RPM, 16K TPM 맞춤 쿨다운 지연 계산기
+     */
+    private getGemmaDelay(): number {
+        this.cleanRequestHistory();
+        const now = Date.now();
+
+        // 1. RPM 검증 (분당 최대 30회 요청)
+        const recentRequests = this.requestHistory.length;
+        if (recentRequests >= 30) {
+            const oldest = this.requestHistory[0];
+            const waitTime = 60000 - (now - oldest.timestamp) + 200; // 버퍼 200ms 가산
+            return Math.max(0, waitTime);
+        }
+
+        // 2. TPM 검증 (분당 최대 16,000 토큰)
+        const totalTokens = this.requestHistory.reduce((sum, h) => sum + h.tokens, 0);
+        const estimatedNextTokens = 2500; // 보수적인 회당 예상 토큰 소모량
+
+        if (totalTokens + estimatedNextTokens > 16000) {
+            let freedTokens = 0;
+            let targetWaitTime = 0;
+            
+            for (const log of this.requestHistory) {
+                freedTokens += log.tokens;
+                if (totalTokens - freedTokens + estimatedNextTokens <= 16000) {
+                    targetWaitTime = 60000 - (now - log.timestamp) + 200; // 버퍼 200ms 가산
+                    break;
+                }
+            }
+            return Math.max(0, targetWaitTime);
+        }
+
+        return 0; // 지연 없음
+    }
+
     private async processQueue() {
-        const isTier1 = CONFIG.IS_TIER_1;
-        const maxConcurrent = isTier1 ? 2 : 1;
-        const cooldownMs = isTier1 ? 800 : 4500;
+        const dynamicIsTier1 = isTier1();
+        const maxConcurrent = dynamicIsTier1 ? 2 : 1;
+        const provider = useSlideStore.getState().aiProvider;
 
         // 동시 실행 제한 및 대기열 확인
-
         if (this.runningCount >= maxConcurrent || this.queue.length === 0) {
             return;
         }
 
         // 쿨다운 계산
         const now = Date.now();
-        const wait = Math.max(0, cooldownMs - (now - this.lastRequestTime));
+        const baseCooldown = dynamicIsTier1 ? 800 : 4500;
+        let wait = Math.max(0, baseCooldown - (now - this.lastRequestTime));
+
+        // Gemma 4 레이트 리밋 예방 지연 추가
+        if (provider === 'gemma') {
+            const gemmaDelay = this.getGemmaDelay();
+            if (gemmaDelay > 0) {
+                console.warn(`[Gemma 4 Rate Limit Guard] 30 RPM / 16K TPM 초과 방지를 위해 대기열을 ${gemmaDelay}ms 지연시킵니다.`);
+                wait = Math.max(wait, gemmaDelay);
+            }
+        }
 
         if (wait > 0) {
             // 다음에 다시 시도하도록 예약
@@ -148,12 +217,17 @@ class ApiQueueManager {
 
             const data = await response.json();
 
-            // 비용 로깅
+            // 비용 및 레이트 리밋 관리 등록
             let usage;
+            let totalTokens = 2500; // 기본 추정치
             if (data.usage) {
                 usage = data.usage;
                 this.logCost(usage.promptTokenCount || 0, usage.candidatesTokenCount || 0);
+                totalTokens = (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0);
             }
+
+            // 레이트 리미터에 소모 토큰 로깅
+            this.logRequest(totalTokens);
 
             return { text: data.text, usage };
         } catch (err: any) {
@@ -214,5 +288,4 @@ class ApiQueueManager {
 }
 
 export const apiManager = new ApiQueueManager();
-export const isTier1 = () => CONFIG.IS_TIER_1;
 

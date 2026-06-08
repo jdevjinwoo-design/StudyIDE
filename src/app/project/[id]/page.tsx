@@ -16,14 +16,37 @@ const slide_mid_throttle = true;
 
 export default function ProjectWorkspace({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
+  const projectId = resolvedParams.id;
   const [isPanelExpanded, setIsPanelExpanded] = useState(true);
   const { setActiveProjectId, hydrateProject, clearAll } = useSlideStore();
+  
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState<any>(null);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [leftWidth, setLeftWidth] = useState(50);
   const isDraggingRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Synchronous state adjustment when projectId changes to avoid visual flash/loading screen
+  const [lastProjectId, setLastProjectId] = useState<string | null>(null);
+  if (lastProjectId !== projectId) {
+    setLastProjectId(projectId);
+    const hasCache = typeof window !== 'undefined' ? !!localStorage.getItem(`project_data_${projectId}`) : false;
+    setLoading(!hasCache);
+    
+    if (typeof window !== 'undefined') {
+      const cached = localStorage.getItem(`project_data_${projectId}`);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          hydrateProject(parsed);
+          setActiveProjectId(projectId);
+        } catch (e) {
+          console.error("Failed to parse cached project data:", e);
+        }
+      }
+    }
+  }
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -44,11 +67,12 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
 
   useEffect(() => {
     if (session) {
-      setLoading(true);
-      setActiveProjectId(resolvedParams.id);
-      getProjectData(resolvedParams.id).then(res => {
+      setActiveProjectId(projectId);
+      getProjectData(projectId).then(res => {
         if (res.success) {
           hydrateProject(res.data);
+          // Update local cache
+          localStorage.setItem(`project_data_${projectId}`, JSON.stringify(res.data));
         }
         setLoading(false);
       });
@@ -56,7 +80,39 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
     return () => {
       clearAll();
     };
-  }, [resolvedParams.id, session, setActiveProjectId, hydrateProject, clearAll]);
+  }, [projectId, session, setActiveProjectId, hydrateProject, clearAll]);
+
+  useEffect(() => {
+    if (!session || !projectId) return;
+
+    let timer: NodeJS.Timeout;
+    const unsubscribe = useSlideStore.subscribe((state) => {
+      if (state.activeProjectId) {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          try {
+            const cacheKey = `project_data_${state.activeProjectId}`;
+            const cacheData = {
+              global: state.globalMetadata,
+              pagesText: state.pagesText,
+              slides: state.slidesData,
+              hasPdf: state.hasSourcePdf,
+              hasTranscript: state.hasSourceTranscript,
+              tokens: state.tokens
+            };
+            localStorage.setItem(cacheKey, JSON.stringify(cacheData));
+          } catch (e) {
+            console.error("Failed to save project cache:", e);
+          }
+        }, 1000); // Debounce write operations by 1 second
+      }
+    });
+
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [session, projectId]);
 
   useEffect(() => {
     const handleMove = (clientX: number) => {

@@ -5,10 +5,6 @@ const CONFIG = {
 };
 
 export const isTier1 = (): boolean => {
-    const provider = useSlideStore.getState().aiProvider;
-    if (provider === 'gemma') {
-        return false; // Gemma 4 must be run sequentially through the queue to respect the strict 30 RPM / 16K TPM rate limits!
-    }
     return CONFIG.IS_TIER_1;
 };
 
@@ -91,8 +87,10 @@ class ApiQueueManager {
 
     private async processQueue() {
         const dynamicIsTier1 = isTier1();
-        const maxConcurrent = dynamicIsTier1 ? 2 : 1;
         const provider = useSlideStore.getState().aiProvider;
+        
+        // Gemma 4는 30 RPM / 16K TPM 범위 내에서 최대 2개의 비동기 동시 병렬 요청을 지원합니다.
+        const maxConcurrent = provider === 'gemma' ? 2 : (dynamicIsTier1 ? 2 : 1);
 
         // 동시 실행 제한 및 대기열 확인
         if (this.runningCount >= maxConcurrent || this.queue.length === 0) {
@@ -101,7 +99,8 @@ class ApiQueueManager {
 
         // 쿨다운 계산
         const now = Date.now();
-        const baseCooldown = dynamicIsTier1 ? 800 : 4500;
+        // Gemma 4는 대기열 병렬 처리를 위해 기본 쿨다운을 500ms로 조절합니다.
+        const baseCooldown = provider === 'gemma' ? 500 : (dynamicIsTier1 ? 800 : 4500);
         let wait = Math.max(0, baseCooldown - (now - this.lastRequestTime));
 
         // Gemma 4 레이트 리밋 예방 지연 추가
@@ -190,6 +189,12 @@ class ApiQueueManager {
     }
 
     async executeDirect(prompt: string, imageBase64?: string, cacheName?: string): Promise<AiResponse> {
+        const provider = useSlideStore.getState().aiProvider;
+        if (provider === 'gemma') {
+            // Gemma 4는 30 RPM / 16K TPM 레이트 리밋 제어를 위해
+            // 직접 실행 호출이 오더라도 대기열 큐(enqueue)로 안전하게 위임하여 비동기 병렬 속도를 지킵니다!
+            return this.enqueue(prompt, imageBase64, cacheName);
+        }
         return await this.executeFetch(prompt, imageBase64, cacheName);
     }
 

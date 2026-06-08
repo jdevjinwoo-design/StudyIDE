@@ -4,6 +4,8 @@ import { useState, useEffect, use, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useSlideStore } from '@/store/useSlideStore';
 import { getProjectData } from '@/actions/projectActions';
+import { supabase } from '@/lib/auth';
+import AuthModal from '@/components/AuthModal';
 
 const PdfViewer = dynamic(() => import('@/components/PdfViewer'), { ssr: false });
 import AnalysisPanel from '@/components/AnalysisPanel';
@@ -15,21 +17,46 @@ const slide_mid_throttle = true;
 export default function ProjectWorkspace({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const [isPanelExpanded, setIsPanelExpanded] = useState(true);
-  const { setActiveProjectId, hydrateProject } = useSlideStore();
+  const { setActiveProjectId, hydrateProject, clearAll } = useSlideStore();
   const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState<any>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [leftWidth, setLeftWidth] = useState(50);
   const isDraggingRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
-    setActiveProjectId(resolvedParams.id);
-    getProjectData(resolvedParams.id).then(res => {
-      if (res.success) {
-        hydrateProject(res.data);
-      }
-      setLoading(false);
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setSessionChecked(true);
     });
-  }, [resolvedParams.id, setActiveProjectId, hydrateProject]);
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (session) {
+      setLoading(true);
+      setActiveProjectId(resolvedParams.id);
+      getProjectData(resolvedParams.id).then(res => {
+        if (res.success) {
+          hydrateProject(res.data);
+        }
+        setLoading(false);
+      });
+    }
+    return () => {
+      clearAll();
+    };
+  }, [resolvedParams.id, session, setActiveProjectId, hydrateProject, clearAll]);
 
   useEffect(() => {
     const handleMove = (clientX: number) => {
@@ -89,6 +116,24 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
   };
+
+  if (!sessionChecked) {
+    return <div className="h-screen w-full flex justify-center items-center bg-slate-200">
+       <div className="w-8 h-8 rounded-full border-4 border-slate-300 border-t-blue-600 animate-spin"></div>
+    </div>;
+  }
+
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-[#fafbfe] flex justify-center items-center">
+        <AuthModal onSuccess={() => {
+          supabase.auth.getSession().then(({ data: { session } }) => {
+            setSession(session);
+          });
+        }} />
+      </div>
+    );
+  }
 
   if (loading) {
     return <div className="h-screen w-full flex justify-center items-center bg-slate-200">

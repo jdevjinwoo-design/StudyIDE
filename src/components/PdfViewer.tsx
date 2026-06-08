@@ -7,6 +7,7 @@ import { useSlideStore } from '@/store/useSlideStore';
 import { logger } from '@/utils/logger';
 import { uploadProjectPDF } from '@/actions/projectActions';
 import { supabase } from '@/lib/auth';
+import { getCachedPdf, setCachedPdf } from '@/utils/pdfCache';
 
 export default function PdfViewer() {
   const { setPdfDoc, setTotalPages, setCurrentSlideIndex, addPageText, clearPagesText, initSlideData, currentSlideIndex, totalPages, activeProjectId, hasSourcePdf, setHasSourcePdf } = useSlideStore();
@@ -151,24 +152,40 @@ export default function PdfViewer() {
     // 프로젝트 ID가 있고, 화면에 PDF가 없는데, 서버에 PDF가 저장되어 있다고 판단되면 자동 로드 시작
     if (activeProjectId && hasSourcePdf && totalPages === 0 && !isRendering) {
       setIsRendering(true);
-      logger.info("서버 저장소에서 PDF 자동 로드를 시도합니다...");
-      
-      supabase.auth.getUser().then(({ data: userData }) => {
-        if (!userData?.user) throw new Error("로그인이 필요합니다.");
-        const path = `${userData.user.id}/${activeProjectId}/document.pdf`;
-        return supabase.storage.from('project-files').download(path);
-      })
-      .then(({ data, error }) => {
-        if (error || !data) throw new Error("PDF 파일을 클라우드에서 찾을 수 없습니다.");
-        return data.arrayBuffer();
-      })
-        .then(buffer => {
+      logger.info("PDF 자동 로드를 시도합니다...");
+
+      const loadPdf = async () => {
+        try {
+          // 1. 브라우저 로컬 캐시(IndexedDB)에서 먼저 찾기
+          const cachedBuffer = await getCachedPdf(activeProjectId);
+          let buffer: ArrayBuffer;
+
+          if (cachedBuffer) {
+            logger.success("로컬 브라우저 캐시에서 PDF를 성공적으로 로드했습니다.");
+            buffer = cachedBuffer;
+          } else {
+            // 2. 캐시가 없으면 Supabase Storage에서 다운로드
+            logger.info("로컬 캐시가 없어 클라우드에서 다운로드를 시작합니다...");
+            const { data: userData } = await supabase.auth.getUser();
+            if (!userData?.user) throw new Error("로그인이 필요합니다.");
+            
+            const path = `${userData.user.id}/${activeProjectId}/document.pdf`;
+            const { data, error } = await supabase.storage.from('project-files').download(path);
+            if (error || !data) throw new Error("PDF 파일을 클라우드에서 찾을 수 없습니다.");
+            
+            buffer = await data.arrayBuffer();
+            
+            // 3. 다음 로딩 속도 향상을 위해 로컬 캐시에 저장
+            await setCachedPdf(activeProjectId, buffer);
+            logger.success("클라우드에서 다운로드한 PDF를 로컬 캐시에 저장했습니다.");
+          }
+
           const typedarray = new Uint8Array(buffer);
-          return pdfjsLib.getDocument({ data: typedarray }).promise;
-        })
-        .then(async (doc) => {
+          const doc = await pdfjsLib.getDocument({ data: typedarray }).promise;
+          
           setPdfDoc(doc as any);
           setTotalPages(doc.numPages);
+          
           const cachedPagesText = useSlideStore.getState().pagesText;
           const pages = [];
 
@@ -193,11 +210,13 @@ export default function PdfViewer() {
           setCanvases(pages);
           setCurrentSlideIndex(1);
           setIsRendering(false);
-        })
-        .catch(err => {
+        } catch (err: any) {
           logger.error(`자동 복구 실패: ${err.message}`);
           setIsRendering(false);
-        });
+        }
+      };
+
+      loadPdf();
     }
   }, [hasSourcePdf, totalPages, activeProjectId, isRendering, setPdfDoc, setTotalPages, setCurrentSlideIndex]);
 
@@ -465,6 +484,10 @@ export default function PdfViewer() {
            if (uploadRes.success) {
              setHasSourcePdf(true);
              logger.success("PDF 원본을 프로젝트 저장소에 백업했습니다.");
+             
+             // 로컬 브라우저 캐시에 저장
+             await setCachedPdf(activeProjectId, typedarray.buffer);
+             logger.success("PDF 원본을 로컬 캐시에 저장했습니다.");
            } else {
              logger.error(`서버 백업 실패: ${uploadRes.error}`);
            }

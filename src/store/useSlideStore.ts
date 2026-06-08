@@ -150,6 +150,9 @@ export const useSlideStore = create<SlideStore>((set) => ({
       };
     });
     set({
+      pdfDoc: null,
+      totalPages: 0,
+      currentSlideIndex: 1,
       globalMetadata: data.global || { overview: "데이터 없음", chapterMap: "" },
       slidesData: slides,
       hasSourcePdf: data.hasPdf || false,

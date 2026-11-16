@@ -82,7 +82,7 @@ export async function getProjectData(id: string) {
   if (slidesData) {
     slidesData.forEach(s => {
       const summary = s.summary || '';
-      const isAnalyzed = summary && summary !== '상세 분석이 필요합니다.';
+      const isAnalyzed = summary && summary !== '상세 분석이 필요합니다.' && !summary.startsWith('⚠️');
       slidesObj[s.slide_number] = {
         aiThreads: s.ai_threads || [],
         summary: summary,
@@ -90,6 +90,8 @@ export async function getProjectData(id: string) {
         status: isAnalyzed ? 'analyzed' : 'pending',
         relation: '',
         memo: s.quiz?.memo || "",
+        transcript: s.quiz?.transcript || "",
+        imageOverview: s.image_overview || undefined,
         method: s.method || 'lite'
       };
     });
@@ -135,7 +137,14 @@ export async function getProjectData(id: string) {
   };
 }
 
+// updated_at 갱신은 정렬용 메타데이터일 뿐이므로 프로젝트당 30초에 1회로 제한
+// (일괄 분석 시 슬라이드마다 SELECT+UPDATE가 추가로 나가던 것을 방지)
+const lastTouchAt = new Map<string, number>();
+
 async function touchUpdate(id: string) {
+  const now = Date.now();
+  if (now - (lastTouchAt.get(id) || 0) < 30000) return;
+  lastTouchAt.set(id, now);
   const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
   if (data) {
     const settings = data.settings as any || {};
@@ -167,8 +176,8 @@ export async function saveSlideData(id: string, page: number, data: any) {
     summary: finalSummary,
     ai_threads: data.aiThreads || [],
     image_overview: data.imageOverview || null,
-    qna_summary: data.conversationSummary || null,
-    quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "" },
+    // 스키마 변경 없이 보존하기 위해 메모·매핑된 강의록을 quiz(jsonb)에 함께 저장
+    quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "", transcript: data.transcript || "" },
     method: data.method || 'lite'
   };
 

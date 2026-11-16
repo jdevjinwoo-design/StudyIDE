@@ -18,6 +18,8 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
   const resolvedParams = use(params);
   const projectId = resolvedParams.id;
   const [isPanelExpanded, setIsPanelExpanded] = useState(true);
+  // 개발자용 로그 콘솔은 기본적으로 숨김 (필요할 때만 펼침)
+  const [showDebug, setShowDebug] = useState(false);
   const { setActiveProjectId, hydrateProject, clearAll } = useSlideStore();
   
   const [loading, setLoading] = useState(true);
@@ -249,8 +251,18 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
           <i className={`fa-solid ${isPanelExpanded ? 'fa-chevron-down' : 'fa-chevron-up'}`}></i>
         </button>
         
-        <ControlPanel />
-        <DebugConsole />
+        <button
+          onClick={() => setShowDebug(!showDebug)}
+          className={`absolute -top-7 right-4 border border-slate-300 border-b-0 rounded-t-xl px-3 py-1 text-[11px] font-bold shadow-[0_-3px_5px_rgba(0,0,0,0.03)] z-40 transition-colors ${showDebug ? 'bg-slate-900 text-emerald-400' : 'bg-white text-slate-500 hover:text-blue-600'} ${isPanelExpanded ? '' : 'hidden'}`}
+          title="작업 로그 보기/숨기기"
+        >
+          <i className="fa-solid fa-terminal mr-1"></i>로그
+        </button>
+
+        <div className={`flex w-full h-full overflow-hidden ${isPanelExpanded ? '' : 'invisible'}`}>
+          <ControlPanel wide={!showDebug} />
+          {showDebug && <DebugConsole />}
+        </div>
       </div>
     </div>
   );

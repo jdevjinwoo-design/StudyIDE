@@ -45,6 +45,13 @@ export interface SlideData {
   method?: string;
 }
 
+/** 진행 중인 "천천히 분석"(OpenAI Batch) 작업. 프로젝트 설정에 저장되어 탭을 닫아도 유지됩니다. */
+export interface BatchJob {
+  mode: 'lite' | 'deep';
+  createdAt: string;
+  batches: { id: string; pages: number[] }[];
+}
+
 export interface SlideText {
   page: number;
   text: string;
@@ -81,6 +88,9 @@ interface SlideStore {
   // Tokens Integration
   tokens: { purchased: number; remaining: number };
   setTokens: (tokens: { purchased: number; remaining: number }) => void;
+
+  batchJob: BatchJob | null;
+  setBatchJob: (job: BatchJob | null) => void;
 
   // Project Integration
   activeProjectId: string | null;
@@ -138,6 +148,8 @@ export const useSlideStore = create<SlideStore>((set) => ({
   clearApiLogs: () => set({ apiLogs: [] }),
   tokens: { purchased: 1400, remaining: 1400 },
   setTokens: (toks) => set({ tokens: toks }),
+  batchJob: null,
+  setBatchJob: (job) => set({ batchJob: job }),
   hasSourcePdf: false,
   setHasSourcePdf: (val) => set({ hasSourcePdf: val }),
   hasSourceTranscript: false,
@@ -164,7 +176,8 @@ export const useSlideStore = create<SlideStore>((set) => ({
       hasSourcePdf: data.hasPdf || false,
       hasSourceTranscript: data.hasTranscript || false,
       pagesText: data.pagesText || [],
-      tokens: data.tokens || { purchased: 1400, remaining: 1400 }
+      tokens: data.tokens || { purchased: 1400, remaining: 1400 },
+      batchJob: data.batchJob || null
     });
   },
 
@@ -263,6 +276,7 @@ export const useSlideStore = create<SlideStore>((set) => ({
     pagesText: [],
     globalMetadata: { overview: "데이터 없음" },
     slidesData: {},
+    batchJob: null,
     isPipelineRunning: false,
     pipelineProgress: 0,
     pipelineStatusTitle: "대기중",

@@ -30,41 +30,54 @@ export function normalizeProvider(p: unknown): Provider {
     return 'gemini';
 }
 
+/** OpenAI API 기본 주소. 프록시·게이트웨이를 쓰는 경우 OPENAI_BASE_URL로 교체할 수 있습니다. */
+export function openAiBaseUrl(): string {
+    return (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, '');
+}
+
+export function resolveOpenAiKey(customKey?: string): string | undefined {
+    return customKey || process.env.OPENAI_API_KEY;
+}
+
+/** Chat Completions 요청 본문 (실시간 호출과 Batch API가 동일한 본문을 사용) */
+export function buildOpenAiBody(call: Pick<AiCall, 'prompt' | 'imageBase64' | 'json'>, stream: boolean) {
+    const userContent: any[] = [{ type: "text", text: call.prompt }];
+    if (call.imageBase64) {
+        userContent.push({
+            type: "image_url",
+            image_url: { url: `data:image/jpeg;base64,${call.imageBase64}`, detail: "high" }
+        });
+    }
+
+    // gpt-5 계열은 추론 모델: 추론 토큰이 출력 단가로 과금되므로 요약/설명 작업은 낮은 effort로 고정.
+    // temperature는 미지원이라 보내지 않음.
+    const payload: any = {
+        model: OPENAI_MODEL,
+        messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            { role: "user", content: userContent }
+        ],
+        reasoning_effort: process.env.OPENAI_REASONING_EFFORT || "low",
+        max_completion_tokens: 8000
+    };
+    if (call.json) payload.response_format = { type: "json_object" };
+    if (stream) payload.stream = true;
+    return payload;
+}
+
 export function buildUpstream(call: AiCall, stream: boolean): { url: string; init: RequestInit } | { error: string } {
     const { provider, prompt, imageBase64, json } = call;
 
     if (provider === 'gpt') {
-        const apiKey = call.customKey || process.env.OPENAI_API_KEY;
+        const apiKey = resolveOpenAiKey(call.customKey);
         if (!apiKey) return { error: "OpenAI API Key is missing. Apply via ENV or Settings." };
 
-        const userContent: any[] = [{ type: "text", text: prompt }];
-        if (imageBase64) {
-            userContent.push({
-                type: "image_url",
-                image_url: { url: `data:image/jpeg;base64,${imageBase64}`, detail: "high" }
-            });
-        }
-
-        // gpt-5 계열은 추론 모델: 추론 토큰이 출력 단가로 과금되므로 요약/설명 작업은 낮은 effort로 고정.
-        // temperature는 미지원이라 보내지 않음.
-        const payload: any = {
-            model: OPENAI_MODEL,
-            messages: [
-                { role: "system", content: SYSTEM_PROMPT },
-                { role: "user", content: userContent }
-            ],
-            reasoning_effort: process.env.OPENAI_REASONING_EFFORT || "low",
-            max_completion_tokens: 8000
-        };
-        if (json) payload.response_format = { type: "json_object" };
-        if (stream) payload.stream = true;
-
         return {
-            url: "https://api.openai.com/v1/chat/completions",
+            url: `${openAiBaseUrl()}/chat/completions`,
             init: {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
-                body: JSON.stringify(payload)
+                body: JSON.stringify(buildOpenAiBody(call, stream))
             }
         };
     }

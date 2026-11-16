@@ -1,11 +1,12 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { apiManager } from '@/services/apiQueue';
 import { analyzeSlide, ensureGlobalContext, isFailedSummary } from '@/services/slideAnalyzer';
+import { submitBatchAnalysis, checkBatchJob, cancelBatchJob } from '@/services/batchAnalysis';
 import { buildTranscriptMappingPrompt, resolveTranscriptRanges } from '@/lib/ai/prompts';
 import { uploadProjectTranscript, deductTokensAction, getUserTokensAction, rechargeTokensAction, refundTokensAction } from '@/actions/projectActions';
 import { logger } from '@/utils/logger';
 import { createPDFInstance, captureAndAddToPDF } from '@/utils/pdfExporter';
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { ExportBuffer } from './ExportBuffer';
 import { generateHTMLExportString } from '@/utils/htmlExporter';
 import { ARBITRARY_SETTINGS, getEffectiveMode } from '@/constants/arbitrarySettings';
@@ -17,7 +18,7 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
         isPipelineRunning, pipelineProgress, pipelineStatusTitle, pipelineStatusDetail,
         setPipelineStatus, updateSlideData, activeProjectId,
         hasSourceTranscript, setHasSourceTranscript, analysisMode, setAnalysisMode,
-        targetLanguage, setTargetLanguage, tokens, setTokens, aiProvider, setAiProvider
+        targetLanguage, setTargetLanguage, tokens, setTokens, aiProvider, setAiProvider, batchJob
     } = useSlideStore();
 
     const [isExporting, setIsExporting] = useState(false);
@@ -146,6 +147,62 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
         }
     };
 
+    // "천천히 분석": OpenAI Batch API (AI 원가 50% 할인, 최대 24시간). 기본값은 즉시 분석.
+    const [slowMode, setSlowMode] = useState(false);
+    const [batchStatusText, setBatchStatusText] = useState('');
+    const [isCheckingBatch, setIsCheckingBatch] = useState(false);
+    const canUseSlowMode = aiProvider === 'gpt';
+    const useSlowMode = slowMode && canUseSlowMode;
+    const batchPageCount = batchJob ? batchJob.batches.reduce((sum, b) => sum + b.pages.length, 0) : 0;
+
+    const refundSlides = useCallback(async (mode: 'lite' | 'deep', count: number, reason: string) => {
+        if (count <= 0) return;
+        try {
+            const refundResult = await refundTokensAction(mode, count);
+            const store = useSlideStore.getState();
+            store.setTokens({ purchased: store.tokens.purchased, remaining: refundResult.remaining });
+            logger.success(`${reason}: ${count}장 분량 토큰 환불 완료 (+${refundResult.refunded} 토큰)`);
+        } catch (refundErr: any) {
+            logger.error(`토큰 환불 실패 (${count}장 분량): ${refundErr.message}`);
+        }
+    }, []);
+
+    const pollBatch = useCallback(async () => {
+        setIsCheckingBatch(true);
+        try {
+            const result = await checkBatchJob();
+            if (!result) return;
+            if (result.applied > 0) logger.success(`천천히 분석 결과 ${result.applied}장 반영 완료`);
+            await refundSlides(result.mode, result.failed, "천천히 분석에서 완료되지 못한 슬라이드");
+            setBatchStatusText(result.remaining > 0 ? (result.statusText || '처리 중') : '');
+        } catch (err: any) {
+            logger.warn(`천천히 분석 상태 확인 실패: ${err.message}`);
+        } finally {
+            setIsCheckingBatch(false);
+        }
+    }, [refundSlides]);
+
+    // 진행 중인 배치가 있으면 프로젝트를 열 때 한 번, 이후 1분마다 완료 여부를 확인
+    const hasBatchJob = !!batchJob;
+    useEffect(() => {
+        if (!hasBatchJob) return;
+        pollBatch();
+        const timer = setInterval(pollBatch, 60000);
+        return () => clearInterval(timer);
+    }, [hasBatchJob, pollBatch]);
+
+    const handleCancelBatch = async () => {
+        if (!confirm("천천히 분석을 취소할까요?\n이미 완료된 슬라이드는 반영되고, 나머지 분량의 토큰은 환불됩니다. (취소 확정까지 몇 분 걸릴 수 있습니다)")) return;
+        try {
+            await cancelBatchJob();
+            logger.info("천천히 분석 취소를 요청했습니다. 확정되면 자동으로 환불됩니다.");
+            setBatchStatusText('취소 처리 중');
+            pollBatch();
+        } catch (err: any) {
+            alert(`취소 요청 실패: ${err.message}`);
+        }
+    };
+
     const currentMode = getEffectiveMode(analysisMode);
     const modeLabel = currentMode === 'lite' ? '경제형 (핵심 요약)' : '프리미엄 (심층 분석)';
 
@@ -172,8 +229,14 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
         const perSlideCost = ANALYSIS_METHOD_COSTS[currentMode] || 10;
         const totalCost = pendingSlides.length * perSlideCost;
 
+        if (batchJob) {
+            alert("천천히 분석이 진행 중입니다. 완료되거나 취소한 뒤에 다시 시도해 주세요.");
+            return;
+        }
+
         const confirmMsg =
-            `총 ${pendingSlides.length}장의 미분석 슬라이드를 분석합니다.\n[${modeLabel}]\n` +
+            `총 ${pendingSlides.length}장의 미분석 슬라이드를 분석합니다.\n[${modeLabel}${useSlowMode ? ' · 천천히 분석' : ''}]\n` +
+            (useSlowMode ? `결과는 보통 수십 분~수 시간, 최대 24시간 안에 도착합니다. 창을 닫아도 되고, 프로젝트를 다시 열면 자동으로 반영됩니다.\n` : '') +
             `강의록: ${hasAnyTranscript ? '반영됨' : '없음 (슬라이드만으로 분석 — 강의록을 먼저 올리면 교수님 강조점이 반영됩니다)'}\n\n` +
             `필요 토큰: ${totalCost}개 (잔여: ${tokens.remaining}개)\n\n분석을 시작할까요?`;
         if (!confirm(confirmMsg)) return;
@@ -207,6 +270,21 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
                 }
             }
 
+            if (useSlowMode) {
+                const total = pendingSlides.length;
+                // 제출 단계에서 예외가 나면 아무것도 제출되지 않은 것이므로 전량 환불 대상으로 잡아 둠
+                failedCount = total;
+                const result = await submitBatchAnalysis(pendingSlides.map(p => p.page), currentMode, (done, all, phase) => {
+                    setPipelineStatus(true, phase === 'prepare' ? 5 + Math.floor((done / all) * 60) : 65 + Math.floor((done / all) * 35),
+                        "제출 중", phase === 'prepare' ? `요청 준비 ${done} / ${all}장` : `업로드 ${done} / ${all}묶음`);
+                });
+                failedCount = result.failedPages.length;
+                if (result.submittedPages.length === 0) throw new Error("천천히 분석 제출에 실패했습니다.");
+                setPipelineStatus(false, 100, "제출 완료", `${result.submittedPages.length} / ${total}장 제출됨`);
+                logger.success(`천천히 분석 제출 완료: ${result.submittedPages.length}장. 완료되면 자동으로 반영됩니다.`);
+                return;
+            }
+
             let doneCount = 0;
             const total = pendingSlides.length;
             setPipelineStatus(true, 5, "진행중", `0 / ${total}장 완료`);
@@ -229,15 +307,7 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
             setPipelineStatus(false, 0, "오류 발생", "분석이 중단되었습니다.");
         } finally {
             // 실패·중단된 슬라이드 분량은 한 번에 모아 환불 (동시 환불로 인한 잔액 유실 방지)
-            if (failedCount > 0) {
-                try {
-                    const refundResult = await refundTokensAction(currentMode, failedCount);
-                    setTokens({ purchased: useSlideStore.getState().tokens.purchased, remaining: refundResult.remaining });
-                    logger.success(`분석되지 않은 ${failedCount}장 분량 토큰 환불 완료 (+${refundResult.refunded} 토큰)`);
-                } catch (refundErr: any) {
-                    logger.error(`토큰 환불 실패 (${failedCount}장 분량): ${refundErr.message}`);
-                }
-            }
+            await refundSlides(currentMode, failedCount, "분석되지 않은 슬라이드");
         }
     };
 
@@ -511,13 +581,36 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
                     <div id="progress-detail" className="text-[10px] text-slate-500 text-right truncate">{isPipelineRunning ? pipelineStatusDetail : (pipelineProgress === 100 ? "완료" : "대기 중")}</div>
                 </div>
 
+                {/* 진행 중인 천천히 분석 */}
+                {batchJob && (
+                    <div className="bg-amber-50 p-3 rounded-xl border border-amber-200 shadow-sm">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-amber-800 flex items-center min-w-0">
+                                <i className="fa-solid fa-hourglass-half mr-1.5"></i>
+                                <span className="truncate">천천히 분석 진행 중 · {batchPageCount}장</span>
+                            </span>
+                            <div className="flex gap-1 shrink-0">
+                                <button onClick={pollBatch} disabled={isCheckingBatch} className="text-[10px] font-bold px-2 py-1 rounded-lg bg-white border border-amber-200 text-amber-800 hover:bg-amber-100 disabled:opacity-50">
+                                    {isCheckingBatch ? '확인 중...' : '지금 확인'}
+                                </button>
+                                <button onClick={handleCancelBatch} className="text-[10px] font-bold px-2 py-1 rounded-lg bg-white border border-red-200 text-red-600 hover:bg-red-50">
+                                    취소
+                                </button>
+                            </div>
+                        </div>
+                        <p className="text-[10px] text-amber-700 mt-1 leading-tight">
+                            {new Date(batchJob.createdAt).toLocaleString()} 제출{batchStatusText ? ` · 진행 ${batchStatusText}` : ''} · 창을 닫아도 계속 진행되며, 완료되면 자동 반영됩니다.
+                        </p>
+                    </div>
+                )}
+
                 {/* 5. 분석 시작 / 중단 버튼 */}
                 <div className="flex gap-2">
                     <button
                         onClick={triggerSequentialUpdate}
                         id="btn-update"
                         className={`flex-1 text-white font-bold py-3 px-4 rounded-xl text-xs transition-all shadow-md flex justify-center items-center disabled:opacity-50 disabled:grayscale ${currentMode === 'lite' ? 'bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600' : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'}`}
-                        disabled={isPipelineRunning}
+                        disabled={isPipelineRunning || !!batchJob}
                     >
                         {isPipelineRunning ? (
                             <div className="mr-2" style={{ border: '3px solid transparent', borderTopColor: 'white', borderRadius: '50%', width: '16px', height: '16px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
@@ -536,6 +629,19 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
                         </button>
                     )}
                 </div>
+
+                {canUseSlowMode && !batchJob && (
+                    <label className="flex items-start gap-2 text-[10px] text-slate-500 select-none cursor-pointer px-1 leading-tight" title="OpenAI Batch API로 처리합니다. 급하지 않은 강의자료를 미리 분석해 둘 때 적합합니다.">
+                        <input
+                            type="checkbox"
+                            checked={slowMode}
+                            onChange={(e) => setSlowMode(e.target.checked)}
+                            disabled={isPipelineRunning}
+                            className="accent-blue-600 mt-0.5"
+                        />
+                        <span><b className="text-slate-700">천천히 분석</b> — 결과가 바로 나오지 않고 최대 24시간 안에 도착합니다. (AI 처리 원가 절반)</span>
+                    </label>
+                )}
 
                 {/* 6. 통합 학습 리포트 내보내기 버튼 */}
                 <div className="grid grid-cols-2 gap-2">

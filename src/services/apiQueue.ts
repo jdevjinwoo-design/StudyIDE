@@ -45,7 +45,7 @@ const REQUEST_TIMEOUT_MS = 90000;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function authHeaders(): Promise<Record<string, string>> {
+export async function authHeaders(): Promise<Record<string, string>> {
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
     if (!token) throw new HttpError("로그인이 필요합니다.", 401);

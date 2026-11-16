@@ -100,7 +100,8 @@ export default function ProjectWorkspace({ params }: { params: Promise<{ id: str
               slides: state.slidesData,
               hasPdf: state.hasSourcePdf,
               hasTranscript: state.hasSourceTranscript,
-              tokens: state.tokens
+              tokens: state.tokens,
+              batchJob: state.batchJob
             };
             localStorage.setItem(cacheKey, JSON.stringify(cacheData));
           } catch (e) {

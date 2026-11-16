@@ -1,4 +1,4 @@
-import { buildUpstream, normalizeProvider, sseToTextStream } from '@/lib/ai/providers';
+import { callUpstream, normalizeProvider, sseToTextStream } from '@/lib/ai/providers';
 import { requireUser } from '@/lib/ai/requireUser';
 
 export const runtime = 'edge';
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
             return Response.json({ error: "prompt is required" }, { status: 400 });
         }
 
-        const upstream = buildUpstream({
+        const upstream = await callUpstream({
             provider,
             prompt: body.prompt,
             imageBase64: body.imageBase64,
@@ -23,7 +23,7 @@ export async function POST(req: Request) {
         }, true);
         if ('error' in upstream) return Response.json({ error: upstream.error }, { status: 400 });
 
-        const response = await fetch(upstream.url, upstream.init);
+        const response = upstream.response;
         if (!response.ok || !response.body) {
             const errData = await response.json().catch(() => ({}));
             console.error(`[AI Stream ${provider}] Error:`, response.status, errData?.error?.message);

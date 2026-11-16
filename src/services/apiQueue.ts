@@ -1,6 +1,6 @@
 import { useSlideStore } from '@/store/useSlideStore';
 import { supabase } from '@/lib/auth';
-import { PRICING_USD_PER_MTOK, USD_KRW } from '@/constants/aiModels';
+import { priceFor, USD_KRW } from '@/constants/aiModels';
 
 export interface AiResponse {
     text: string;
@@ -184,7 +184,7 @@ class ApiQueueManager {
             const data = await response.json();
             const usage = data.usage;
             if (usage) {
-                this.logCost(provider, usage.promptTokenCount || 0, usage.candidatesTokenCount || 0, usage.cachedTokenCount || 0);
+                this.logCost(provider, data.model, usage.promptTokenCount || 0, usage.candidatesTokenCount || 0, usage.cachedTokenCount || 0);
                 if (provider === 'gemma' && this.requestHistory.length > 0) {
                     // 선등록한 추정치(2,500)를 실제 사용량으로 보정 (TPM 합계만 맞으면 충분)
                     this.requestHistory[this.requestHistory.length - 1].tokens += (usage.totalTokenCount || 2500) - 2500;
@@ -239,13 +239,13 @@ class ApiQueueManager {
     }
 
     /** AI 비용 계산 및 디버그 출력 */
-    private logCost(provider: 'gemini' | 'gpt' | 'gemma', input: number, output: number, cached: number) {
-        const price = PRICING_USD_PER_MTOK[provider];
+    private logCost(provider: 'gemini' | 'gpt' | 'gemma', model: string | undefined, input: number, output: number, cached: number) {
+        const price = priceFor(provider, model);
         const uncached = Math.max(0, input - cached);
         const cost = ((uncached * price.input + cached * price.cachedInput + output * price.output) / 1_000_000) * USD_KRW;
         this.totalCostKrw += cost;
         console.log(
-            `%c💰 ${price.name}%c in ${input.toLocaleString()} (캐시 ${cached.toLocaleString()}) / out ${output.toLocaleString()} → 약 ${cost.toFixed(2)}원 (세션 누적 약 ${this.totalCostKrw.toFixed(1)}원, 추정 단가)`,
+            `%c💰 ${model || price.name}%c in ${input.toLocaleString()} (캐시 ${cached.toLocaleString()}) / out ${output.toLocaleString()} → 약 ${cost.toFixed(2)}원 (세션 누적 약 ${this.totalCostKrw.toFixed(1)}원, 추정 단가)`,
             "color:#00c853;font-weight:bold", "color:inherit"
         );
     }

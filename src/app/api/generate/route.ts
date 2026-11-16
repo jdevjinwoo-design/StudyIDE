@@ -1,4 +1,4 @@
-import { buildUpstream, extractText, extractUsage, normalizeProvider } from '@/lib/ai/providers';
+import { callUpstream, extractText, extractUsage, normalizeProvider } from '@/lib/ai/providers';
 import { requireUser } from '@/lib/ai/requireUser';
 
 export const runtime = 'edge';
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
             return Response.json({ error: "prompt is required" }, { status: 400 });
         }
 
-        const upstream = buildUpstream({
+        const upstream = await callUpstream({
             provider,
             prompt: body.prompt,
             imageBase64: body.imageBase64,
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
         }, false);
         if ('error' in upstream) return Response.json({ error: upstream.error }, { status: 400 });
 
-        const response = await fetch(upstream.url, upstream.init);
+        const response = upstream.response;
         const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
         const text = extractText(provider, data);
         if (!text) return Response.json({ error: "Empty response from model" }, { status: 502 });
 
-        return Response.json({ text, usage: extractUsage(provider, data) });
+        return Response.json({ text, usage: extractUsage(provider, data), model: data.model || data.modelVersion });
     } catch (error: any) {
         return Response.json({ error: error.message }, { status: 500 });
     }

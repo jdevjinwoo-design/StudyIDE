@@ -32,7 +32,7 @@ export const ANALYSIS_METHOD_COSTS = {
 
 /**
  * 활성화된 AI 공급자 설정 ('gemini' 또는 'gpt' 또는 'gemma')
- * 기본값은 'gpt' (GPT-5-mini)이며, 동적 선택이 가능합니다.
+ * 기본값은 'gpt' (GPT-6 Luna)이며, 동적 선택이 가능합니다.
  */
 export const ACTIVE_AI_PROVIDER: 'gemini' | 'gpt' | 'gemma' = 'gpt';
 

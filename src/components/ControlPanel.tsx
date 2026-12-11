@@ -455,7 +455,7 @@ export default function ControlPanel({ wide = false }: { wide?: boolean }) {
                                     : 'text-slate-500 hover:text-slate-800 disabled:opacity-50'
                             }`}
                         >
-                            GPT
+                            GPT-6 Luna
                         </button>
                         <button
                             type="button"

@@ -220,6 +220,31 @@ export default function PdfViewer() {
     }
   }, [hasSourcePdf, totalPages, activeProjectId, isRendering, setPdfDoc, setTotalPages, setCurrentSlideIndex]);
 
+  // 키보드 탐색: ←/→, PageUp/PageDown으로 이전·다음 슬라이드 이동 (입력창에 포커스가 있을 때는 무시)
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (isZoomMode || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+
+      let delta = 0;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') delta = 1;
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') delta = -1;
+      if (delta === 0) return;
+
+      const { currentSlideIndex: current, totalPages: total } = useSlideStore.getState();
+      const next = Math.min(Math.max(1, current + delta), total);
+      if (next === current) return;
+      const wrapper = containerRef.current?.querySelector(`.pdf-wrapper[data-page="${next}"]`);
+      if (wrapper) {
+        e.preventDefault();
+        wrapper.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isZoomMode]);
+
   useEffect(() => {
     if (!containerRef.current || canvases.length === 0) return;
     

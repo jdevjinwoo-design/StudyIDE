@@ -82,7 +82,7 @@ export async function getProjectData(id: string) {
   if (slidesData) {
     slidesData.forEach(s => {
       const summary = s.summary || '';
-      const isAnalyzed = summary && summary !== '상세 분석이 필요합니다.';
+      const isAnalyzed = summary && summary !== '상세 분석이 필요합니다.' && !summary.startsWith('⚠️');
       slidesObj[s.slide_number] = {
         aiThreads: s.ai_threads || [],
         summary: summary,
@@ -90,6 +90,8 @@ export async function getProjectData(id: string) {
         status: isAnalyzed ? 'analyzed' : 'pending',
         relation: '',
         memo: s.quiz?.memo || "",
+        transcript: s.quiz?.transcript || "",
+        imageOverview: s.image_overview || undefined,
         method: s.method || 'lite'
       };
     });
@@ -127,6 +129,7 @@ export async function getProjectData(id: string) {
         chapterMap: settings.chapter_map || ""
       },
       pagesText: settings.pages_text || [],
+      batchJob: settings.batch_job || null,
       slides: slidesObj,
       hasPdf,
       hasTranscript,
@@ -135,24 +138,59 @@ export async function getProjectData(id: string) {
   };
 }
 
+// projects.settings(jsonb)는 "읽고 → 고쳐서 → 통째로 쓰는" 방식이라, 같은 탭에서 두 저장이 겹치면
+// 나중에 쓴 쪽이 먼저 쓴 쪽의 변경(예: 진행 중인 배치 작업 정보)을 덮어쓸 수 있습니다.
+// 프로젝트별로 설정 쓰기를 한 줄로 세워 이를 방지합니다.
+const settingsLocks = new Map<string, Promise<unknown>>();
+
+function withSettingsLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const run = (settingsLocks.get(id) || Promise.resolve()).then(fn, fn);
+  settingsLocks.set(id, run.catch(() => undefined));
+  return run;
+}
+
+// updated_at 갱신은 정렬용 메타데이터일 뿐이므로 프로젝트당 30초에 1회로 제한
+// (일괄 분석 시 슬라이드마다 SELECT+UPDATE가 추가로 나가던 것을 방지)
+const lastTouchAt = new Map<string, number>();
+
 async function touchUpdate(id: string) {
-  const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
-  if (data) {
+  return withSettingsLock(id, async () => {
+    const now = Date.now();
+    if (now - (lastTouchAt.get(id) || 0) < 30000) return;
+    lastTouchAt.set(id, now);
+    const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
+    if (data) {
+      const settings = data.settings as any || {};
+      settings.updated_at = new Date().toISOString();
+      await supabase.from('projects').update({ settings }).eq('id', id);
+    }
+  });
+}
+
+/** 진행 중인 배치 분석 작업 정보를 프로젝트 설정에 저장 (null이면 삭제) */
+export async function saveBatchJob(id: string, job: any | null) {
+  return withSettingsLock(id, async () => {
+    const { data, error } = await supabase.from('projects').select('settings').eq('id', id).single();
+    if (error || !data) throw new Error("프로젝트 설정을 불러오지 못했습니다.");
     const settings = data.settings as any || {};
-    settings.updated_at = new Date().toISOString();
-    await supabase.from('projects').update({ settings }).eq('id', id);
-  }
+    if (job) settings.batch_job = job;
+    else delete settings.batch_job;
+    const { error: updateErr } = await supabase.from('projects').update({ settings }).eq('id', id);
+    if (updateErr) throw new Error(updateErr.message);
+  });
 }
 
 export async function saveGlobalOverview(id: string, overview: string, chapterMap?: string) {
-  const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
-  if (data) {
-    const settings = data.settings as any || {};
-    settings.global_overview = overview;
-    if (chapterMap) settings.chapter_map = chapterMap;
-    settings.updated_at = new Date().toISOString();
-    await supabase.from('projects').update({ settings }).eq('id', id);
-  }
+  return withSettingsLock(id, async () => {
+    const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
+    if (data) {
+      const settings = data.settings as any || {};
+      settings.global_overview = overview;
+      if (chapterMap) settings.chapter_map = chapterMap;
+      settings.updated_at = new Date().toISOString();
+      await supabase.from('projects').update({ settings }).eq('id', id);
+    }
+  });
 }
 
 export async function saveSlideData(id: string, page: number, data: any) {
@@ -167,8 +205,8 @@ export async function saveSlideData(id: string, page: number, data: any) {
     summary: finalSummary,
     ai_threads: data.aiThreads || [],
     image_overview: data.imageOverview || null,
-    qna_summary: data.conversationSummary || null,
-    quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "" },
+    // 스키마 변경 없이 보존하기 위해 메모·매핑된 강의록을 quiz(jsonb)에 함께 저장
+    quiz: { ...(data.quiz || { questions: [], incorrect: [], report: "" }), memo: data.memo || "", transcript: data.transcript || "" },
     method: data.method || 'lite'
   };
 
@@ -218,13 +256,15 @@ export async function uploadProjectTranscript(id: string, formData: FormData) {
 }
 
 export async function saveProjectPagesText(id: string, pagesText: any[]) {
-  const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
-  if (data) {
-    const settings = data.settings as any || {};
-    settings.pages_text = pagesText;
-    settings.updated_at = new Date().toISOString();
-    await supabase.from('projects').update({ settings }).eq('id', id);
-  }
+  return withSettingsLock(id, async () => {
+    const { data } = await supabase.from('projects').select('settings').eq('id', id).single();
+    if (data) {
+      const settings = data.settings as any || {};
+      settings.pages_text = pagesText;
+      settings.updated_at = new Date().toISOString();
+      await supabase.from('projects').update({ settings }).eq('id', id);
+    }
+  });
 }
 
 /**

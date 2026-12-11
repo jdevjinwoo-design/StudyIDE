@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import * as pdfjsLib from 'pdfjs-dist';
-import { saveSlideData, saveGlobalOverview, saveProjectPagesText, saveThread } from '@/actions/projectActions';
+import { saveSlideData, saveGlobalOverview, saveProjectPagesText } from '@/actions/projectActions';
 import { ACTIVE_AI_PROVIDER } from '@/constants/aiModels';
 
 export interface LogEntry {
@@ -37,13 +37,19 @@ export interface SlideData {
   askStatus?: string;    // 슬라이드별 진행 상태 메시지
   memo?: string;         // 사용자 메모
   imageOverview?: string; // 시각적(이미지) 분석 결과 요약
-  conversationSummary?: string; // QnA 대화 요약 컨텍스트
   isAnalyzingImage?: boolean;  // 이미지 분석 진행 중 여부
   input_tokens?: number;
   output_tokens?: number;
   request?: any;
   response?: any;
   method?: string;
+}
+
+/** 진행 중인 "천천히 분석"(OpenAI Batch) 작업. 프로젝트 설정에 저장되어 탭을 닫아도 유지됩니다. */
+export interface BatchJob {
+  mode: 'lite' | 'deep';
+  createdAt: string;
+  batches: { id: string; pages: number[] }[];
 }
 
 export interface SlideText {
@@ -83,6 +89,9 @@ interface SlideStore {
   tokens: { purchased: number; remaining: number };
   setTokens: (tokens: { purchased: number; remaining: number }) => void;
 
+  batchJob: BatchJob | null;
+  setBatchJob: (job: BatchJob | null) => void;
+
   // Project Integration
   activeProjectId: string | null;
   setActiveProjectId: (id: string | null) => void;
@@ -100,13 +109,20 @@ interface SlideStore {
   clearPagesText: () => void;
   setGlobalOverview: (overview: string, chapterMap?: string) => void;
   initSlideData: (page: number) => void;
-  updateSlideData: (page: number, data: Partial<SlideData>) => void;
+  /**
+   * persist: true(기본) = 즉시 DB 저장, 'debounced' = 입력이 멈춘 뒤 1회 저장(메모 등),
+   * false = 화면 상태만 변경(스트리밍 중간 청크, 로딩 표시 등 저장할 가치가 없는 변경)
+   */
+  updateSlideData: (page: number, data: Partial<SlideData>, options?: { persist?: boolean | 'debounced' }) => void;
   addLog: (type: LogEntry['type'], msg: string, data?: any) => void;
   clearLogs: () => void;
   setPipelineStatus: (running: boolean, progress: number, title: string, detail: string) => void;
   setApiKey: (key: string) => void;
   clearAll: () => void;
 }
+
+// 슬라이드별 지연 저장 타이머 (projectId:page)
+const pendingSaves = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const useSlideStore = create<SlideStore>((set) => ({
   pdfDoc: null,
@@ -132,6 +148,8 @@ export const useSlideStore = create<SlideStore>((set) => ({
   clearApiLogs: () => set({ apiLogs: [] }),
   tokens: { purchased: 1400, remaining: 1400 },
   setTokens: (toks) => set({ tokens: toks }),
+  batchJob: null,
+  setBatchJob: (job) => set({ batchJob: job }),
   hasSourcePdf: false,
   setHasSourcePdf: (val) => set({ hasSourcePdf: val }),
   hasSourceTranscript: false,
@@ -158,7 +176,8 @@ export const useSlideStore = create<SlideStore>((set) => ({
       hasSourcePdf: data.hasPdf || false,
       hasSourceTranscript: data.hasTranscript || false,
       pagesText: data.pagesText || [],
-      tokens: data.tokens || { purchased: 1400, remaining: 1400 }
+      tokens: data.tokens || { purchased: 1400, remaining: 1400 },
+      batchJob: data.batchJob || null
     });
   },
 
@@ -198,20 +217,35 @@ export const useSlideStore = create<SlideStore>((set) => ({
       }
     }
   })),
-  updateSlideData: (page, data) => {
-    set((state) => {
-      const newData = { ...state.slidesData[page], ...data };
-      const activeProjectId = state.activeProjectId;
-      if (activeProjectId) {
-        saveSlideData(activeProjectId, page, newData).catch(e => console.error("Slide data save error:", e));
+  updateSlideData: (page, data, options) => {
+    set((state) => ({
+      slidesData: {
+        ...state.slidesData,
+        [page]: { ...state.slidesData[page], ...data }
       }
-      return {
-        slidesData: {
-          ...state.slidesData,
-          [page]: newData
-        }
-      };
-    });
+    }));
+
+    const persist = options?.persist ?? true;
+    const projectId = useSlideStore.getState().activeProjectId;
+    if (!persist || !projectId) return;
+
+    const key = `${projectId}:${page}`;
+    const flush = () => {
+      pendingSaves.delete(key);
+      const state = useSlideStore.getState();
+      const latest = state.slidesData[page];
+      // 다른 프로젝트로 이동한 뒤에는 저장하지 않음
+      if (!latest || state.activeProjectId !== projectId) return;
+      saveSlideData(projectId, page, latest).catch(e => console.error("Slide data save error:", e));
+    };
+
+    const existing = pendingSaves.get(key);
+    if (existing) clearTimeout(existing);
+    if (persist === 'debounced') {
+      pendingSaves.set(key, setTimeout(flush, 1000));
+    } else {
+      flush();
+    }
   },
   addLog: (type, message, data) => set((state) => {
     const time = new Date().toLocaleTimeString('en-GB', { hour12: false, fractionalSecondDigits: 3 });
@@ -242,6 +276,7 @@ export const useSlideStore = create<SlideStore>((set) => ({
     pagesText: [],
     globalMetadata: { overview: "데이터 없음" },
     slidesData: {},
+    batchJob: null,
     isPipelineRunning: false,
     pipelineProgress: 0,
     pipelineStatusTitle: "대기중",

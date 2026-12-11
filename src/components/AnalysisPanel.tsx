@@ -4,21 +4,27 @@ import { useSlideStore } from '@/store/useSlideStore';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { apiManager, isTier1 } from '@/services/apiQueue';
+import { apiManager } from '@/services/apiQueue';
+import { analyzeSlide } from '@/services/slideAnalyzer';
+import { getSlideImageBase64 } from '@/utils/slideImage';
 import { extractSafeJSON } from '@/utils/jsonExtractor';
 import { deductTokensAction, refundTokensAction } from '@/actions/projectActions';
 import { ANALYSIS_METHOD_COSTS } from '@/constants/aiModels';
+import { getEffectiveMode } from '@/constants/arbitrarySettings';
 
 export default function AnalysisPanel() {
     const { 
-        currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData, 
-        pdfDoc, activeProjectId, pagesText 
+        currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData,
+        pagesText, analysisMode, targetLanguage
     } = useSlideStore();
     const [activeTab, setActiveTab] = useState<'summary'|'transcript'|'ai'|'quiz'>('summary');
     // AI Thread & UI States
     const [overviewExpanded, setOverviewExpanded] = useState(false);
     const [newQuestion, setNewQuestion] = useState('');
+    // 질문에 슬라이드 이미지를 함께 보낼지 여부 (그림·수식의 세부를 물을 때만 켜면 비용 절약)
+    const [attachImage, setAttachImage] = useState(false);
     const [fontSize, setFontSize] = useState(16);
+    const [reanalyzingPage, setReanalyzingPage] = useState<number | null>(null);
     
     // Auto-scroll ref
     const threadListRef = useRef<HTMLDivElement>(null);
@@ -55,8 +61,22 @@ export default function AnalysisPanel() {
 
     const isAnalyzed = currentData.status === 'analyzed';
 
-    // 저장된 퀴즈 데이터 복원
-    const savedQuiz = currentData.quiz;
+    // 슬라이드를 옮기면 해당 슬라이드에 저장된 퀴즈·오답 리포트를 복원 (없으면 초기화)
+    useEffect(() => {
+        const saved = useSlideStore.getState().slidesData[currentSlideIndex]?.quiz;
+        const savedQuestions: any[] = Array.isArray(saved?.questions) ? saved!.questions : [];
+        setQuizQuestions(savedQuestions);
+        const restoredAnswers: Record<number, string | number> = {};
+        savedQuestions.forEach((q, idx) => {
+            if (q.userAnswer !== undefined && q.userAnswer !== -1 && q.userAnswer !== '') restoredAnswers[idx] = q.userAnswer;
+        });
+        setUserAnswers(restoredAnswers);
+        setQuizSubmitted(savedQuestions.length > 0 && Object.keys(restoredAnswers).length > 0);
+        setWeaknessReport(saved?.report || '');
+        setQuizMode('solve');
+        setGeneratedQuiz('');
+        setIsGeneratingQuiz(false);
+    }, [currentSlideIndex]);
 
     const handleGenerateQuiz = async () => {
         if (!isAnalyzed || isGeneratingQuiz) return;
@@ -67,6 +87,7 @@ export default function AnalysisPanel() {
         setUserAnswers({});
         setWeaknessReport('');
 
+        const slideIndex = currentSlideIndex;
         try {
             const userReq = quizPromptInput.trim() || '난이도 중, 5문제';
 
@@ -95,35 +116,26 @@ ${userReq}
   ]
 }
 
-answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
+answer 필드는 정답 선택지의 0-based 인덱스입니다.
+문제, 선택지, 해설은 모두 **${targetLanguage || '한국어'}**로 작성하십시오.`;
 
             setQuizGenStatus('AI가 문제를 생성하고 있습니다...');
             addLog('info', `슬라이드 ${currentSlideIndex}에 대한 퀴즈 생성 시작`, { prompt: userReq });
 
-            const quizResult = await apiManager.enqueue(quizPrompt);
-            const res = quizResult.text;
+            const quizResult = await apiManager.enqueue(quizPrompt, { json: true });
+            // 생성 중 다른 슬라이드로 이동했다면 결과를 현재 화면에 덮어쓰지 않음
+            if (useSlideStore.getState().currentSlideIndex !== slideIndex) return;
 
-            addLog('success', 'AI 응답 수신 완료. 파싱을 시도합니다.', { raw: res.substring(0, 100) + '...' });
-
-            // JSON 파싱 고도화
-            let cleanJson = res;
-            if (res.includes('```json')) {
-                cleanJson = res.split('```json')[1].split('```')[0].trim();
-            } else if (res.includes('```')) {
-                cleanJson = res.split('```')[1].split('```')[0].trim();
-            }
-            
-            const parsed = JSON.parse(cleanJson);
-            const questions = (parsed.questions || []).map((q: any) => ({
-                ...q,
-                type: q.type || (q.options ? 'multiple' : 'essay'), // 타입 보정
-                userAnswer: q.type === 'multiple' ? -1 : ''
-            }));
+            const parsed = JSON.parse(extractSafeJSON(quizResult.text));
+            const questions = (parsed.questions || [])
+                .filter((q: any) => Array.isArray(q.options) && q.options.length > 1 && Number.isInteger(q.answer))
+                .map((q: any) => ({ ...q, type: 'multiple' }));
 
             if (questions.length === 0) throw new Error("문제가 생성되지 않았습니다.");
 
             setQuizQuestions(questions);
-            addLog('success', `${questions.length}개의 퀴즈가 성공적으로 생성되어 렌더링 준비 완료.`);
+            updateSlideData(slideIndex, { quiz: { questions, incorrect: [], report: '' } });
+            addLog('success', `${questions.length}개의 퀴즈 생성 완료`);
             
             setGeneratedQuiz(''); 
             setQuizGenStatus('');
@@ -153,7 +165,7 @@ answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
         // 결과 저장
         updateSlideData(currentSlideIndex, {
             quiz: {
-                questions: quizQuestions,
+                questions: quizQuestions.map((q, idx) => ({ ...q, userAnswer: userAnswers[idx] })),
                 incorrect: incorrect.map(q => q.id),
                 report: ''
             }
@@ -164,6 +176,7 @@ answer 필드는 정답 선택지의 0-based 인덱스입니다.`;
         if (isAnalyzingWeakness) return;
         setIsAnalyzingWeakness(true);
         setQuizMode('report');
+        const slideIndex = currentSlideIndex;
 
         try {
             const incorrect = quizQuestions
@@ -192,16 +205,16 @@ ${wrongSummary}
 [분석 요청]
 1. 오답 패턴에서 드러나는 개념적 취약점을 지적하십시오.
 2. 해당 취약점을 보완하기 위한 구체적인 학습 전략을 마크다운으로 서술하십시오.
-3. 친절한 한국어로 작성하십시오.`;
+3. 친절한 어조의 **${targetLanguage || '한국어'}**로 작성하십시오.`;
 
             const analysisResult = await apiManager.enqueue(analysisPrompt);
             const report = analysisResult.text;
-            setWeaknessReport(report);
+            if (useSlideStore.getState().currentSlideIndex === slideIndex) setWeaknessReport(report);
 
             // 결과 저장
-            updateSlideData(currentSlideIndex, {
+            updateSlideData(slideIndex, {
                 quiz: {
-                    questions: quizQuestions,
+                    questions: quizQuestions.map((q, idx) => ({ ...q, userAnswer: userAnswers[idx] })),
                     incorrect: incorrect.map(q => q.id),
                     report
                 }
@@ -224,6 +237,8 @@ ${wrongSummary}
         setQuizSubmitted(false);
         setWeaknessReport('');
         setQuizPromptInput('');
+        setQuizMode('solve');
+        updateSlideData(currentSlideIndex, { quiz: { questions: [], incorrect: [], report: '' } });
     };
 
 
@@ -234,302 +249,124 @@ ${wrongSummary}
         const question = newQuestion.trim();
         const slideIndex = currentSlideIndex; // 현재 인덱스 캡처
         setNewQuestion('');
-        
-        updateSlideData(slideIndex, { 
-            isAsking: true, 
-            askStatus: '학습 맥락 파악 중...' 
-        });
 
-        // 1. 낙관적 업데이트: 질문을 즉시 리스트에 추가 (답변은 로딩 상태)
+        // 로딩 표시·스트리밍 중간 상태는 화면에만 반영하고, DB 저장은 답변이 끝난 뒤 1회만 수행합니다.
+        const local = { persist: false } as const;
+        const previousThreads = (currentData.aiThreads || []).filter((t: any) => !t.isPending);
         const tempId = Date.now().toString();
-        const initialThreads = [...(currentData.aiThreads || []), {
-            id: tempId,
-            question,
-            answer: 'AI가 답변을 준비하고 있습니다...',
-            timestamp: new Date().toISOString(),
-            isPending: true // 로딩 상태 플래그
-        }];
-        updateSlideData(slideIndex, { aiThreads: initialThreads });
+
+        updateSlideData(slideIndex, {
+            isAsking: true,
+            askStatus: '답변 준비 중...',
+            aiThreads: [...previousThreads, {
+                id: tempId,
+                question,
+                answer: 'AI가 답변을 준비하고 있습니다...',
+                timestamp: new Date().toISOString(),
+                isPending: true
+            }]
+        }, local);
+
+        const setAnswer = (answer: string, persist: boolean) => {
+            const threads = (useSlideStore.getState().slidesData[slideIndex]?.aiThreads || []).map((t: any) =>
+                t.id === tempId ? { ...t, answer, isPending: false } : t
+            );
+            updateSlideData(slideIndex, { aiThreads: threads, ...(persist ? { isAsking: false, askStatus: '' } : {}) }, { persist });
+        };
 
         try {
-            updateSlideData(slideIndex, { askStatus: '슬라이드 및 강의 대본 대조 중...' });
-            
-            // 0. 대화 히스토리 구성 (현재 질문 제외 이전 내역만)
-            // 0. 대화 컨텍스트 구성 (요약본 우선 사용)
-            // 요약이 있으면 요약을 보내고, 없으면 마지막 5개 대화 히스토리를 보냄
-            const historyContext = currentData.conversationSummary 
-                ? `[이전 대화 요약]\n${currentData.conversationSummary}`
-                : (currentData.aiThreads || [])
-                    .filter((t: any) => !t.isPending)
-                    .slice(-5)
-                    .map((t: any) => `User: ${t.question}\nAI: ${t.answer}`)
-                    .join('\n\n');
+            // 직전 대화 3턴을 원문으로 전달 (긴 답변은 잘라서 토큰 절약)
+            const historyContext = previousThreads
+                .slice(-3)
+                .map((t: any) => `학생: ${t.question}\nAI: ${String(t.answer || '').slice(0, 1200)}`)
+                .join('\n\n');
 
-            // 1. AI에게 슬라이드 맥락 제공
-            const currentMode = useSlideStore.getState().analysisMode;
-            let imageBase64: string | undefined = undefined;
-            if (currentMode === 'lite') {
-                const canvas = document.querySelector(`canvas[data-page="${slideIndex}"]`) as HTMLCanvasElement;
-                if (canvas) {
-                    imageBase64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-                }
-            }
+            // 분석된 슬라이드는 요약·텍스트만으로 충분한 경우가 많으므로 이미지는 기본적으로 생략.
+            // 아직 분석 전이거나 사용자가 '이미지 포함'을 켠 경우에만 첨부합니다.
+            const hasSummary = currentData.status === 'analyzed';
+            const imageBase64 = (!hasSummary || attachImage) ? await getSlideImageBase64(slideIndex) : undefined;
+            const slideText = (pagesText.find(p => p.page === slideIndex)?.text || '').slice(0, 3000);
 
-            const contextPrompt = `
-당신은 강의 자료와 교수님의 강의록을 완벽히 숙지한 AI 비서입니다.
-사용자의 질문에 대해 현재 슬라이드 내용과 강의록의 맥락을 결합하여 성실히 답변하십시오.
-${imageBase64 ? '첨부된 슬라이드 이미지를 최우선으로 참고하여 사용자의 질문에 답하십시오.' : ''}
-
-[슬라이드 ${slideIndex} 분석 자료]
-- 텍스트 요약: ${currentData.summary}
-${currentData.imageOverview ? `- 시각적 분석 요약: ${currentData.imageOverview}` : ''}
-
-${currentData.relation ? `[슬라이드 간 관계 및 맥락]\n${currentData.relation}\n` : ''}
-${currentData.transcript ? `[교수 강의 보완 설명]\n${currentData.transcript}` : ''}
-${historyContext ? `\n[대화 맥락]\n${historyContext}\n` : ''}
-
-[사용자 질문]
-${question}
+            const contextPrompt = `당신은 강의 자료와 교수님의 강의록을 숙지한 대학 강의 학습 조교입니다.
+아래 슬라이드 자료와 강의록 맥락에 근거하여 학생의 질문에 답하십시오.
 
 [지침]
 1. 강의록에 교수님이 강조한 내용이 있다면 이를 우선적으로 반영하십시오.
-2. 수식이 필요한 경우 LaTeX 형식을 사용하십시오.
-3. 친절하고 전문적인 한국어로 답변하십시오.
-4. **중요**: 답변의 마지막에 반드시 "[SUMMARY: 현재까지의 대화 내용을 전체적으로 반영하여 1~2문장으로 요약]" 태그를 포함하십시오. 이 요약은 다음 질문의 맥락으로 사용됩니다.
-`;
+2. 자료에 근거가 없는 내용은 일반 지식임을 밝히고 구분해서 설명하십시오.
+3. 수식이 필요한 경우 LaTeX 형식($...$)을 사용하십시오.
+4. 친절하고 전문적인 **${targetLanguage || '한국어'}**로 답변하십시오.
+${imageBase64 ? '5. 첨부된 슬라이드 이미지를 최우선으로 참고하십시오.\n' : ''}
+[슬라이드 ${slideIndex} 자료]
+${hasSummary ? `- 분석 요약:\n${currentData.summary}\n` : ''}${slideText ? `- 슬라이드 원문 텍스트:\n${slideText}\n` : ''}${currentData.relation ? `- 강의 흐름 속 위치: ${currentData.relation}\n` : ''}
+${currentData.transcript ? `[교수 강의록 (이 슬라이드 구간)]\n${currentData.transcript.slice(0, 8000)}\n` : ''}${historyContext ? `\n[이전 대화]\n${historyContext}\n` : ''}
+[학생 질문]
+${question}`;
 
-            updateSlideData(slideIndex, { askStatus: '교수님의 의도를 분석하여 답변 작성 중...' });
-            
-            let accumulatedText = '';
-            const fullAnswerWithSummary = await apiManager.stream(contextPrompt, (fullText) => {
-                accumulatedText = fullText;
-                // SUMMARY 태그를 제외한 텍스트만 UI에 표시
-                const displayAnswer = fullText.split('[SUMMARY:')[0].trim();
-                
-                const currentThreads = useSlideStore.getState().slidesData[slideIndex]?.aiThreads || [];
-                const updatedThreads = currentThreads.map((t: any) => 
-                    t.id === tempId ? { ...t, answer: displayAnswer, isPending: false } : t
-                );
-                updateSlideData(slideIndex, { 
-                    aiThreads: updatedThreads,
-                    askStatus: 'AI가 답변을 작성하고 있습니다...'
-                });
-            }, imageBase64);
+            let lastPaint = 0;
+            const fullAnswer = await apiManager.stream(contextPrompt, (fullText) => {
+                // 화면 갱신은 80ms 간격으로 제한 (청크마다 전체 마크다운을 다시 그리지 않도록)
+                const now = Date.now();
+                if (now - lastPaint < 80) return;
+                lastPaint = now;
+                setAnswer(fullText, false);
+            }, { imageBase64 });
 
-            // 3. SUMMARY 태그 파싱 및 저장 (Step 3: QnA 요약 최적화)
-            const summaryMatch = accumulatedText.match(/\[SUMMARY:\s*(.*?)\s*\]/);
-            if (summaryMatch && summaryMatch[1]) {
-                const updatedSummary = summaryMatch[1].trim();
-                updateSlideData(slideIndex, { conversationSummary: updatedSummary });
-            }
-
+            if (!fullAnswer.trim()) throw new Error("빈 응답");
+            setAnswer(fullAnswer.trim(), true);
         } catch (error: any) {
             console.error("AI 질문 실패:", error);
-            const errorMessage = error.message.includes('타임아웃') 
-                ? '⚠️ AI 응답이 지연되고 있습니다. 잠시 후 재시도 해주세요.' 
-                : '⚠️ 답변을 가져오지 못했습니다. 네트워크 상태를 확인해 주세요.';
-                
-            const errorThreads = (useSlideStore.getState().slidesData[slideIndex]?.aiThreads || []).map((t: any) => 
-                t.id === tempId ? { ...t, answer: errorMessage, isPending: false } : t
-            );
-            updateSlideData(slideIndex, { aiThreads: errorThreads });
-        } finally {
-            updateSlideData(slideIndex, { 
-                isAsking: false, 
-                askStatus: '' 
-            });
+            const isTimeout = error?.name === 'AbortError';
+            setAnswer(isTimeout
+                ? '⚠️ AI 응답이 지연되고 있습니다. 잠시 후 재시도 해주세요.'
+                : `⚠️ 답변을 가져오지 못했습니다. (${error?.message || '네트워크 오류'})`, true);
         }
     };
 
     const handleReanalyzeSlide = async () => {
         const slideIndex = currentSlideIndex;
-        const slideObj = pagesText.find(p => p.page === slideIndex);
-        if (!slideObj) return;
+        if (!pagesText.some(p => p.page === slideIndex)) return;
 
-        const currentMode = useSlideStore.getState().analysisMode;
-        const perSlideCost = ANALYSIS_METHOD_COSTS[currentMode as 'lite' | 'deep'] || 10;
+        const currentMode = getEffectiveMode(analysisMode);
+        const perSlideCost = ANALYSIS_METHOD_COSTS[currentMode] || 10;
         const tokens = useSlideStore.getState().tokens;
 
-        const confirmMsg = `${slideIndex}번 슬라이드를 분석하시겠습니까?\n[${currentMode === 'lite' ? '경제형 이미지 분석' : '프리미엄 텍스트 분석'} 모드]\n\n필요 토큰: ${perSlideCost}개 (잔여: ${tokens.remaining}개)`;
+        const confirmMsg = `${slideIndex}번 슬라이드를 분석하시겠습니까?\n[${currentMode === 'lite' ? '경제형 (핵심 요약)' : '프리미엄 (심층 분석)'}]\n\n필요 토큰: ${perSlideCost}개 (잔여: ${tokens.remaining}개)`;
         if (!confirm(confirmMsg)) return;
 
-        // 즉시 토큰 차감 시작
         if (tokens.remaining < perSlideCost) {
-            alert(`잔여 토큰이 부족합니다.\n분석 필요 토큰: ${perSlideCost}개\n현재 잔여 토큰: ${tokens.remaining}개\n\n우측 하단의 충전 버튼을 통해 무료 토큰을 충전할 수 있습니다.`);
+            alert(`잔여 토큰이 부족합니다.\n분석 필요 토큰: ${perSlideCost}개\n현재 잔여 토큰: ${tokens.remaining}개\n\n충전 버튼을 통해 무료 토큰을 충전할 수 있습니다.`);
             return;
         }
 
-        // status를 즉시 'pending'으로 세팅하여 버튼의 더블클릭 방지 및 로더 표시
-        updateSlideData(slideIndex, { status: 'pending', summary: '토큰 차감 중...' });
-
+        setReanalyzingPage(slideIndex);
         try {
-            const deductResult = await deductTokensAction(currentMode as 'lite' | 'deep', 1);
-            if (deductResult && deductResult.success) {
-                useSlideStore.getState().setTokens({
-                    purchased: tokens.purchased,
-                    remaining: deductResult.remaining
-                });
-                useSlideStore.getState().addLog('success', `단일 슬라이드 분석 토큰 차감 완료: ${deductResult.deducted} 토큰 차감 (잔액: ${deductResult.remaining}개)`);
-            } else {
-                throw new Error("토큰 차감 실패");
-            }
-        } catch (deductErr: any) {
-            alert(`토큰 차감 오류: ${deductErr.message}`);
-            updateSlideData(slideIndex, { status: 'analyzed', summary: '토큰 차감 실패로 분석 취소됨.' });
-            return;
-        }
-
-        updateSlideData(slideIndex, { status: 'pending', summary: '분석 대기 중...' });
-
-        try {
-            const currentMode = useSlideStore.getState().analysisMode;
-            const targetLanguage = useSlideStore.getState().targetLanguage || '한국어';
-            const globalContext = globalMetadata.overview || "데이터 없음";
-            const chapterMapStr = globalMetadata.chapterMap || "[]";
-            
-            const currentIndex = pagesText.findIndex(p => p.page === slideObj.page);
-            const prevSlide = currentIndex > 0 ? pagesText[currentIndex - 1] : null;
-            const nextSlide = currentIndex < pagesText.length - 1 ? pagesText[currentIndex + 1] : null;
-            const slideTranscript = useSlideStore.getState().slidesData[slideObj.page]?.transcript || '';
-
-            let phase2Prompt = '';
-            let imageBase64: string | undefined = undefined;
-
-            if (currentMode === 'lite') {
-                const canvas = document.querySelector(`canvas[data-page="${slideObj.page}"]`) as HTMLCanvasElement;
-                if (canvas) {
-                    imageBase64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-                }
-                phase2Prompt = `당신은 핵심만 간결하게 짚어주는 학습 요약기입니다.
-첨부된 슬라이드 이미지를 분석하고 핵심 내용을 추출하십시오.
-단, 이미지 내에 질문이나 연습문제가 포함되어 있다면 반드시 그에 대한 명확한 답변이나 풀이 과정을 요약에 포함시키십시오.
-
-[응답 규격 - CRITICAL]
-오직 아래의 단일 JSON 객체 구조만 반환하십시오.
-출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
-{
-"slide_id": "SLIDE_${slideObj.page}_REF",
-"summary": "반드시 구조화된 마크다운(제목, 글머리 기호, 굵은 글씨, 하이라이트 등)을 사용하여 가독성 높게 작성된 슬라이드 핵심 요약 및 문제 풀이",
-"relation": "핵심 개념 키워드 나열"
-}`;
-            } else {
-                const contextPart = `[거시적 문맥 (목차 지도)]\n전체 요약: ${globalContext}\n전체 목차 흐름도(Chapter Map):\n${chapterMapStr}\n`;
-
-                phase2Prompt = `당신은 학술 자료의 기저 원리(First Principles)를 해부하고 교수님의 강의 의도를 분석하는 학습 보조 엔진입니다. 
-
-${contextPart}
- 위 거시적 문맥(목차 지도)을 바탕으로, 다음 [${slideObj.page}번] 슬라이드가 목차 상 어디에 위치하는지 파악하며 단 1장에 대해서만 심층 분석을 수행하세요.
-
-[분석 및 서술 가이드라인]
-1. 슬라이드 성격에 따른 분량 조절:
-   - 제목, 목차, Q&A 등 정보량이 적은 슬라이드는 아주 간결하게 처리하십시오.
-   - 정보가 집약된 본문 슬라이드는 강의록과 결합하여 심층 분석하십시오.
-2. **교수 강조점 및 뉘앙스 분석 (강의록이 있는 경우)**:
-   - 교수님이 특별히 목소리 높여 강조하거나 시간을 할애한 부분은 "중요"임을 명시하며 상세히 서술하십시오.
-   - 반대로 "참고만 하라"거나 가볍게 언급한 부분은 비중을 낮춰 실질적인 학습 우선순위를 제시하십시오.
-3. **추가 개념 설명 (명확한 구분)**:
-   - 슬라이드(PPT)에는 언급되지 않았으나, 강의록을 통해 파악된 이해에 필수적인 개념적 배경이나 보완 지식이 있다면, 반드시 상세 분석 하단에 **"### 📚 추가 개념 설명"** 이라는 제목을 명시하고 그 아래에 상세히 서술하십시오.
-4. **연습문제 풀이 (조건부 수행)**:
-   - 슬라이드 내에 **실제 연습문제나 예제**가 포함되어 있는 경우, 단계별로 상세한 풀이 과정을 제공하십시오.
-   - 단, 슬라이드에 명시적인 연습문제가 **확인되지 않는다면 절대 임의로 풀이를 생성하거나 지어내지 마십시오.**
-5. Logical Reasoning & Principle: 이 개념이 왜 중요한지, 기저 원리가 무엇인지, 그리고 "목차 지도" 상에서 앞뒤 챕터와 어떤 논리적 연결고리를 갖는지 설명하십시오.
-
-${prevSlide ? `[이전 슬라이드 ${prevSlide.page} 참고용 텍스트]\n${prevSlide.text}\n` : ''}
-[현재 타겟 슬라이드 ${slideObj.page} 텍스트]
-${slideObj.text}
-${nextSlide ? `\n[다음 슬라이드 ${nextSlide.page} 참고용 텍스트]\n${nextSlide.text}\n` : ''}
-
-${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강의록]\n${slideTranscript}\n` : ''}
-
-[응답 규격 - CRITICAL]
-오직 아래의 단일 JSON 객체 구조만 반환하십시오.
-출력되는 모든 "summary" 내용과 "relation" 텍스트는 반드시 **${targetLanguage}**로 작성되어야 합니다.
-{
-"slide_id": "SLIDE_${slideObj.page}_REF",
-"summary": "반드시 구조화된 마크다운(## 제목, - 글머리 기호, **굵은 글씨**, > 인용구 등)을 사용하여 가독성 높게 작성된 심층 분석 텍스트 (추가 개념 필요 시 하단에 별도 섹션 포함)",
-"relation": "학습 흐름(목차 지도) 속에서 이 슬라이드의 위치와 앞뒤 인과관계"
-}`;
-            }
-
-            let result;
-            if (isTier1 && isTier1()) {
-                result = await apiManager.executeDirect(phase2Prompt, imageBase64);
-            } else {
-                result = await apiManager.enqueue(phase2Prompt, imageBase64);
-            }
-
             try {
-                const cleanJson = extractSafeJSON(result.text);
-                const slideData = JSON.parse(cleanJson);
-                const usage = result.usage;
+                const deductResult = await deductTokensAction(currentMode, 1);
+                useSlideStore.getState().setTokens({ purchased: tokens.purchased, remaining: deductResult.remaining });
+            } catch (deductErr: any) {
+                alert(`토큰 차감 오류: ${deductErr.message}`);
+                return;
+            }
 
-                updateSlideData(slideObj.page, {
-                    status: 'analyzed',
-                    summary: slideData.summary,
-                    relation: slideData.relation,
-                    input_tokens: usage?.promptTokenCount,
-                    output_tokens: usage?.candidatesTokenCount,
-                    request: { prompt: phase2Prompt, imageBase64: imageBase64 ? "(omitted)" : undefined },
-                    response: slideData
-                });
-            } catch (e: any) {
+            const result = await analyzeSlide(slideIndex, currentMode);
+            if (!result.ok) {
                 try {
-                    const rawText = result.text;
-                    const summaryMatch = rawText.match(/"summary"\s*:\s*"([\s\S]*?)"\s*,\s*"relation"/);
-                    const relationMatch = rawText.match(/"relation"\s*:\s*"([\s\S]*?)"/);
-
-                    if (summaryMatch && relationMatch) {
-                        const recoveredSummary = summaryMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
-                        const recoveredRelation = relationMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
-
-                        updateSlideData(slideObj.page, {
-                            status: 'analyzed',
-                            summary: recoveredSummary,
-                            relation: recoveredRelation
-                        });
-                    } else {
-                        throw new Error("정규식 복구 실패");
-                    }
-                } catch (recoveryErr: any) {
-                    console.error(recoveryErr);
-                    // status를 pending(미완료)으로 유지하여 재시도가 가능하도록 처리
-                    updateSlideData(slideObj.page, { 
-                        status: 'pending', 
-                        summary: `⚠️ 분석 결과를 파싱하는 데 실패했습니다. 다시 분석하기를 눌러 시도해 주세요.\n\n*(상세 정보: ${recoveryErr?.message || 'JSON 파싱 오류'})*` 
+                    const refundResult = await refundTokensAction(currentMode, 1);
+                    useSlideStore.getState().setTokens({
+                        purchased: useSlideStore.getState().tokens.purchased,
+                        remaining: refundResult.remaining
                     });
-                    try {
-                        const refundResult = await refundTokensAction(currentMode as 'lite' | 'deep', 1);
-                        const curTokens = useSlideStore.getState().tokens;
-                        useSlideStore.getState().setTokens({
-                            purchased: curTokens.purchased,
-                            remaining: refundResult.remaining
-                        });
-                        addLog('success', `분석 파싱 실패로 토큰 보상 완료: +${refundResult.refunded} 토큰 환불 (잔액: ${refundResult.remaining}개)`);
-                    } catch (refundErr: any) {
-                        addLog('error', `토큰 환불 실패: ${refundErr.message}`);
-                    }
+                    addLog('success', `분석 실패로 토큰 환불 완료: +${refundResult.refunded} 토큰 (잔액: ${refundResult.remaining}개)`);
+                } catch (refundErr: any) {
+                    addLog('error', `토큰 환불 실패: ${refundErr.message}`);
                 }
             }
-        } catch (error: any) {
-            console.error(error);
-            // status를 pending(미완료)으로 유지하여 재시도가 가능하도록 처리
-            updateSlideData(slideIndex, { 
-                status: 'pending', 
-                summary: `⚠️ 슬라이드 분석 중 오류가 발생했습니다. 다시 시도해 주세요.\n\n*(상세 정보: ${error?.message || 'API 통신 장애'})*` 
-            });
-            try {
-                const refundResult = await refundTokensAction(currentMode as 'lite' | 'deep', 1);
-                const curTokens = useSlideStore.getState().tokens;
-                useSlideStore.getState().setTokens({
-                    purchased: curTokens.purchased,
-                    remaining: refundResult.remaining
-                });
-                addLog('success', `분석 실행 오류로 토큰 보상 완료: +${refundResult.refunded} 토큰 환불 (잔액: ${refundResult.remaining}개)`);
-            } catch (refundErr: any) {
-                addLog('error', `토큰 환불 실패: ${refundErr.message}`);
-            }
+        } finally {
+            setReanalyzingPage(null);
         }
     };
+
+    const isBusy = reanalyzingPage === currentSlideIndex || currentData.summary === '분석 중...';
 
     const cleanedSummary = currentData.summary?.replace(/\\n/g, '\n').trim() || '';
     const finalMarkdown = cleanedSummary;
@@ -622,15 +459,15 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                             <div className="flex items-center gap-2">
                                 <button
                                     onClick={handleReanalyzeSlide}
-                                    disabled={currentData.status === 'pending'}
+                                    disabled={isBusy}
                                     className="text-xs bg-blue-50 text-blue-600 border border-blue-200 hover:bg-blue-100 hover:text-blue-700 disabled:opacity-50 font-bold px-3 py-1.5 rounded-lg shadow-sm transition-colors flex items-center shrink-0"
                                 >
-                                    {currentData.status === 'pending' ? (
-                                        <div className="loader mr-1.5 !border-blue-600 !border-t-transparent" style={{ border: '1.5px solid #ccc', borderTop: '1.5px solid #3b82f6', borderRadius: '50%', width: '10px', height: '10px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
+                                    {isBusy ? (
+                                        <div className="mr-1.5" style={{ border: '1.5px solid #ccc', borderTop: '1.5px solid #3b82f6', borderRadius: '50%', width: '10px', height: '10px', animation: 'spin 1s linear infinite', display: 'inline-block' }}></div>
                                     ) : (
                                         <i className="fa-solid fa-rotate-right mr-1.5"></i>
                                     )}
-                                    {currentData.status === 'pending' ? "분석 중..." : isAnalyzed ? "재분석" : "분석 시작"}
+                                    {isBusy ? "분석 중..." : isAnalyzed ? "재분석" : "분석 시작"}
                                 </button>
                                 <span className={`text-[10px] px-2.5 py-1.5 rounded-lg font-bold ${isAnalyzed ? 'bg-blue-100 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-600'}`}>
                                     {isAnalyzed ? '분석 완료' : '대기 중'}
@@ -656,7 +493,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                                                 {currentData.summary}
                                             </ReactMarkdown>
                                         </div>
-                                        {currentData.status !== 'pending' && (
+                                        {!isBusy && (
                                             <button
                                                 onClick={handleReanalyzeSlide}
                                                 className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2.5 rounded-xl shadow-md transition-all text-xs flex items-center"
@@ -681,7 +518,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                                 </h4>
                                 <textarea
                                     value={currentData.memo || ''}
-                                    onChange={(e) => updateSlideData(currentSlideIndex, { memo: e.target.value })}
+                                    onChange={(e) => updateSlideData(currentSlideIndex, { memo: e.target.value }, { persist: 'debounced' })}
                                     placeholder="이 슬라이드에 대한 개인적인 학습 메모를 작성하세요... (자동 저장됩니다)"
                                     className="w-full min-h-[150px] p-4 rounded-xl border border-slate-200 bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all resize-y text-sm text-slate-700 shadow-sm leading-relaxed"
                                 />
@@ -780,13 +617,23 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                                 disabled={currentData.isAsking}
                                 className="w-full border border-slate-300 rounded-xl p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 min-h-[100px] resize-none shadow-inner bg-slate-50 disabled:bg-slate-100 disabled:opacity-50"
                             />
+                            <label className="flex items-center gap-2 text-[11px] text-slate-500 select-none cursor-pointer px-1" title="그림·도표·수식의 세부를 물을 때 켜세요. 꺼 두면 분석 요약과 텍스트만으로 답해 더 빠르고 저렴합니다.">
+                                <input
+                                    type="checkbox"
+                                    checked={attachImage || !isAnalyzed}
+                                    disabled={!isAnalyzed}
+                                    onChange={(e) => setAttachImage(e.target.checked)}
+                                    className="accent-blue-600"
+                                />
+                                슬라이드 이미지도 함께 보내기 {!isAnalyzed && <span className="text-slate-400">(미분석 슬라이드는 항상 포함)</span>}
+                            </label>
                             <button 
                                 onClick={handleSendQuestion}
                                 disabled={!newQuestion.trim() || currentData.isAsking}
                                 className="w-full bg-slate-900 text-white font-bold py-3.5 rounded-xl hover:bg-slate-800 shadow-md transition-all flex items-center justify-center disabled:opacity-50 disabled:grayscale"
                             >
                                 {currentData.isAsking ? (
-                                    <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '2px solid #f3f3f3', borderTop: '2px solid #3b82f6', borderRadius: '50%', width: '14px', height: '14px', animation: 'spin 1.s linear infinite', borderTopColor: 'white' }}></div>
+                                    <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '2px solid #f3f3f3', borderTop: '2px solid #3b82f6', borderRadius: '50%', width: '14px', height: '14px', animation: 'spin 1s linear infinite', borderTopColor: 'white' }}></div>
                                 ) : (
                                     <i className="fa-solid fa-paper-plane mr-2 text-blue-400"></i>
                                 )}
@@ -799,8 +646,16 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                 {activeTab === 'quiz' && (
                     <div className="h-full flex flex-col">
                         <div className="flex bg-slate-100 p-1 rounded-lg mb-5 shrink-0 w-full">
-                            <button className="flex-1 py-1.5 text-sm font-bold bg-white text-blue-600 rounded shadow-sm">문제풀이</button>
-                            <button className="flex-1 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-700 rounded transition-colors">오답 리포트</button>
+                            <button
+                                onClick={() => setQuizMode('solve')}
+                                className={`flex-1 py-1.5 text-sm rounded transition-colors ${quizMode === 'solve' ? 'font-bold bg-white text-blue-600 shadow-sm' : 'font-medium text-slate-500 hover:text-slate-700'}`}
+                            >문제풀이</button>
+                            <button
+                                onClick={() => setQuizMode('report')}
+                                disabled={!quizSubmitted}
+                                title={quizSubmitted ? undefined : '채점 후에 볼 수 있습니다'}
+                                className={`flex-1 py-1.5 text-sm rounded transition-colors disabled:opacity-40 ${quizMode === 'report' ? 'font-bold bg-white text-blue-600 shadow-sm' : 'font-medium text-slate-500 hover:text-slate-700'}`}
+                            >오답 리포트</button>
                         </div>
                         <div className="flex-1 flex flex-col h-full overflow-hidden w-full">
                             <div className="flex gap-2 mb-4 shrink-0">
@@ -933,7 +788,7 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                                                         className="w-full bg-indigo-600 text-white font-bold py-4 rounded-2xl hover:bg-indigo-700 shadow-xl transition-all flex items-center justify-center disabled:opacity-50"
                                                     >
                                                         {isAnalyzingWeakness ? (
-                                                            <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '2px solid #f3f3f3', borderTop: '2px solid #3b82f6', borderRadius: '50%', width: '14px', height: '14px', animation: 'spin 1.s linear infinite', borderTopColor: 'white' }}></div>
+                                                            <div className="loader mr-2 !border-white !border-t-transparent" style={{ border: '2px solid #f3f3f3', borderTop: '2px solid #3b82f6', borderRadius: '50%', width: '14px', height: '14px', animation: 'spin 1s linear infinite', borderTopColor: 'white' }}></div>
                                                         ) : (
                                                             <i className="fa-solid fa-wand-magic-sparkles mr-2"></i>
                                                         )}
@@ -949,6 +804,9 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                                             )}
                                         </div>
 
+                                        {quizMode === 'report' && !weaknessReport && !isAnalyzingWeakness && quizSubmitted && (
+                                            <p className="mt-6 text-center text-xs text-slate-400">아래 &lsquo;맞춤형 취약점 분석 리포트 보기&rsquo;를 누르면 오답을 바탕으로 리포트를 만듭니다.</p>
+                                        )}
                                         {weaknessReport && quizMode === 'report' && (
                                             <div className="mt-8 p-6 bg-slate-900 text-slate-100 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-500 border border-slate-800 relative overflow-hidden group">
                                                 <div className="absolute top-0 right-0 p-10 opacity-10 group-hover:opacity-20 transition-opacity">
@@ -971,8 +829,9 @@ ${slideTranscript ? `[💥핵심 분석 소스: 교수님의 실제 수업 강�
                                         <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-6 shadow-inner">
                                             <i className="fa-solid fa-clipboard-question text-4xl text-slate-200"></i>
                                         </div>
+                                        {generatedQuiz && <p className="text-xs text-red-500 font-bold mb-3">{generatedQuiz}</p>}
                                         <p className="font-bold text-slate-600 mb-2">지능형 퀴즈 엔진이 대기 중입니다</p>
-                                        <p className="text-xs leading-relaxed">상단의 입력창에 원하는 문제 수나 난이도를 입력하고 [생성] 버튼을 눌러보세요.<br/>서술형과 객관식이 혼합된 맞춤형 문제가 제공됩니다.</p>
+                                        <p className="text-xs leading-relaxed">{isAnalyzed ? '상단의 입력창에 원하는 문제 수나 난이도를 입력하고 [생성] 버튼을 눌러보세요.' : '먼저 이 슬라이드를 분석해야 퀴즈를 만들 수 있습니다.'}<br/>슬라이드 분석과 강의록을 바탕으로 객관식 문제가 출제됩니다.</p>
                                         
                                         <div className="mt-10 grid grid-cols-2 gap-3 w-full max-w-sm">
                                             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-left">

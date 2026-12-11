@@ -12,6 +12,30 @@ import { deductTokensAction, refundTokensAction } from '@/actions/projectActions
 import { ANALYSIS_METHOD_COSTS } from '@/constants/aiModels';
 import { getEffectiveMode } from '@/constants/arbitrarySettings';
 
+type QuizScope = 'slide' | 'near' | 'all';
+type QuizLevel = '쉬움' | '보통' | '어려움';
+type QuizStyle = '개념' | '응용' | '혼합';
+
+const QUIZ_SCOPES: { value: QuizScope; label: string }[] = [
+    { value: 'slide', label: '이 슬라이드' },
+    { value: 'near', label: '앞뒤 2장' },
+    { value: 'all', label: '분석된 전체' },
+];
+const QUIZ_LEVELS: QuizLevel[] = ['쉬움', '보통', '어려움'];
+const QUIZ_COUNTS = [3, 5, 10];
+const QUIZ_STYLES: { value: QuizStyle; label: string; desc: string }[] = [
+    { value: '개념', label: '개념 이해', desc: '정의·원리·개념 간 차이를 정확히 이해했는지 묻는 문제 위주' },
+    { value: '응용', label: '응용·계산', desc: '공식 적용, 계산, 새로운 상황에 개념을 적용하는 문제 위주 (계산 문제는 선택지에 수치 제시)' },
+    { value: '혼합', label: '혼합', desc: '개념 문제와 응용·계산 문제를 고르게 섞어서' },
+];
+const QUIZ_LEVEL_DESC: Record<QuizLevel, string> = {
+    '쉬움': '핵심 용어와 정의를 확인하는 기초 수준',
+    '보통': '개념을 이해해야 풀 수 있는 중간 수준, 그럴듯한 오답 선택지 포함',
+    '어려움': '여러 개념을 연결하거나 자주 하는 실수를 노리는 시험 고난도 수준',
+};
+// 범위 퀴즈에 넣을 분석 요약 총량 상한 (토큰 비용 제한)
+const QUIZ_SCOPE_CHAR_LIMIT = 14000;
+
 export default function AnalysisPanel() {
     const { 
         currentSlideIndex, globalMetadata, slidesData, addLog, updateSlideData,
@@ -31,6 +55,10 @@ export default function AnalysisPanel() {
 
     // Quiz States
     const [quizPromptInput, setQuizPromptInput] = useState('');
+    const [quizScope, setQuizScope] = useState<QuizScope>('slide');
+    const [quizLevel, setQuizLevel] = useState<QuizLevel>('보통');
+    const [quizCount, setQuizCount] = useState<number>(5);
+    const [quizStyle, setQuizStyle] = useState<QuizStyle>('혼합');
     const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
     const [quizGenStatus, setQuizGenStatus] = useState('');
     const [generatedQuiz, setGeneratedQuiz] = useState('');
@@ -78,30 +106,49 @@ export default function AnalysisPanel() {
         setIsGeneratingQuiz(false);
     }, [currentSlideIndex]);
 
+    // 선택한 범위에 포함되는 '분석 완료' 슬라이드 번호
+    const quizScopePages = (): number[] => {
+        const pages = Object.keys(slidesData).map(Number).filter(n => slidesData[n]?.status === 'analyzed').sort((a, b) => a - b);
+        if (quizScope === 'slide') return pages.filter(n => n === currentSlideIndex);
+        if (quizScope === 'near') return pages.filter(n => Math.abs(n - currentSlideIndex) <= 2);
+        return pages;
+    };
+    const scopePageCount = quizScopePages().length;
+
     const handleGenerateQuiz = async () => {
-        if (!isAnalyzed || isGeneratingQuiz) return;
+        const pages = quizScopePages();
+        if (pages.length === 0 || isGeneratingQuiz) return;
 
         setIsGeneratingQuiz(true);
-        setQuizGenStatus('슬라이드 분석 내용 기반으로 문제 설계 중...');
+        setQuizGenStatus(pages.length > 1 ? `슬라이드 ${pages.length}장의 분석 내용으로 문제 설계 중...` : '슬라이드 분석 내용 기반으로 문제 설계 중...');
         setQuizSubmitted(false);
         setUserAnswers({});
         setWeaknessReport('');
 
         const slideIndex = currentSlideIndex;
         try {
-            const userReq = quizPromptInput.trim() || '난이도 중, 5문제';
+            // 범위 내 슬라이드 요약(+강의록)을 상한 안에서 균등하게 잘라 담음
+            const perSlide = Math.max(600, Math.floor(QUIZ_SCOPE_CHAR_LIMIT / pages.length));
+            const material = pages.map(n => {
+                const d = slidesData[n];
+                const body = `${d.summary || ''}${d.transcript ? `\n(강의록) ${d.transcript}` : ''}`;
+                return `[슬라이드 ${n}]\n${body.length > perSlide ? body.slice(0, perSlide) + '…' : body}`;
+            }).join('\n\n').slice(0, QUIZ_SCOPE_CHAR_LIMIT + 2000);
+
+            const styleDesc = QUIZ_STYLES.find(st => st.value === quizStyle)?.desc || '';
+            const extra = quizPromptInput.trim();
 
             const quizPrompt = `당신은 대학 강의 퀴즈 출제 전문가입니다.
-아래 슬라이드 분석 내용과 강의록을 바탕으로, 학생이 핵심 개념을 잘 이해했는지 평가할 수 있는 **객관식 퀴즈**를 출제하십시오.
+아래 강의 자료(슬라이드 분석 요약과 교수 강의록)를 바탕으로, 학생이 핵심 개념을 잘 이해했는지 평가할 수 있는 **객관식 퀴즈**를 출제하십시오.
 
-[슬라이드 ${currentSlideIndex} 분석 요약]
-${currentData.summary}
-
-${currentData.transcript ? `[교수 강의록]\n${currentData.transcript}` : ''}
-
-[출제 요청]
-${userReq}
-
+[출제 조건]
+- 문항 수: 정확히 ${quizCount}문제
+- 난이도: ${quizLevel} (${QUIZ_LEVEL_DESC[quizLevel]})
+- 유형: ${styleDesc}
+${pages.length > 1 ? `- 범위: 슬라이드 ${pages[0]}~${pages[pages.length - 1]} (${pages.length}장). 특정 슬라이드에 몰리지 않게 범위 전체에서 고르게 출제하고, 가능하면 여러 슬라이드 개념을 연결하는 문제도 포함하십시오.\n` : ''}- 자료에 근거한 내용만 출제하고, 자료에 없는 사실을 정답으로 삼지 마십시오.
+- 오답 선택지는 학생이 실제로 헷갈릴 만한 그럴듯한 내용으로 만드십시오.
+- 해설에는 왜 정답인지와 대표 오답이 왜 틀렸는지를 함께 쓰고, 근거 슬라이드 번호를 적으십시오.
+${extra ? `- 학생 추가 요청 (위 조건보다 우선): ${extra}\n` : ''}
 [응답 규격 - CRITICAL]
 반드시 아래 형식의 순수 JSON만 반환하십시오. 마크다운 백틱 금지.
 {
@@ -117,10 +164,13 @@ ${userReq}
 }
 
 answer 필드는 정답 선택지의 0-based 인덱스입니다.
-문제, 선택지, 해설은 모두 **${targetLanguage || '한국어'}**로 작성하십시오.`;
+문제, 선택지, 해설은 모두 **${targetLanguage || '한국어'}**로 작성하십시오.
+
+[강의 자료]
+${material}`;
 
             setQuizGenStatus('AI가 문제를 생성하고 있습니다...');
-            addLog('info', `슬라이드 ${currentSlideIndex}에 대한 퀴즈 생성 시작`, { prompt: userReq });
+            addLog('info', `슬라이드 ${currentSlideIndex} 기준 퀴즈 생성 시작`, { scope: quizScope, pages: pages.length, level: quizLevel, count: quizCount, style: quizStyle, extra });
 
             const quizResult = await apiManager.enqueue(quizPrompt, { json: true });
             // 생성 중 다른 슬라이드로 이동했다면 결과를 현재 화면에 덮어쓰지 않음
@@ -658,28 +708,51 @@ ${question}`;
                             >오답 리포트</button>
                         </div>
                         <div className="flex-1 flex flex-col h-full overflow-hidden w-full">
-                            <div className="flex gap-2 mb-4 shrink-0">
-                                <input 
-                                    type="text" 
-                                    value={quizPromptInput}
-                                    onChange={(e) => setQuizPromptInput(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            handleGenerateQuiz();
-                                        }
-                                    }}
-                                    placeholder="요구사항 (예: 난이도 중, 응용 문제, 5문제)" 
-                                    className="flex-1 border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500 shadow-sm"
-                                    disabled={isGeneratingQuiz}
-                                />
-                                <button 
-                                    onClick={handleGenerateQuiz}
-                                    className="bg-indigo-600 text-white px-5 py-2.5 rounded-lg text-sm hover:bg-indigo-700 font-bold shadow-sm min-w-[80px] disabled:opacity-50 transition-colors" 
-                                    disabled={!isAnalyzed || isGeneratingQuiz}
-                                >
-                                    {isGeneratingQuiz ? '생성중...' : '생성'}
-                                </button>
+                            <div className="mb-4 shrink-0 space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                                {([
+                                    ['범위', QUIZ_SCOPES.map(o => ({ key: o.value, label: o.label, on: quizScope === o.value, set: () => setQuizScope(o.value) }))],
+                                    ['난이도', QUIZ_LEVELS.map(l => ({ key: l, label: l, on: quizLevel === l, set: () => setQuizLevel(l) }))],
+                                    ['문항 수', QUIZ_COUNTS.map(c => ({ key: String(c), label: `${c}문제`, on: quizCount === c, set: () => setQuizCount(c) }))],
+                                    ['유형', QUIZ_STYLES.map(o => ({ key: o.value, label: o.label, on: quizStyle === o.value, set: () => setQuizStyle(o.value) }))],
+                                ] as [string, { key: string; label: string; on: boolean; set: () => void }[]][]).map(([title, opts]) => (
+                                    <div key={title} className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-[11px] font-bold text-slate-500 w-12 shrink-0">{title}</span>
+                                        {opts.map(({ key, label, on, set }) => (
+                                            <button key={key} type="button" onClick={set} disabled={isGeneratingQuiz} className={`px-2.5 py-1 rounded-md text-xs font-bold border transition-colors disabled:opacity-40 ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300'}`}>
+                                                {label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                ))}
+                                <div className="flex gap-2 pt-1">
+                                    <input
+                                        type="text"
+                                        value={quizPromptInput}
+                                        onChange={(e) => setQuizPromptInput(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                                e.preventDefault();
+                                                handleGenerateQuiz();
+                                            }
+                                        }}
+                                        placeholder="추가 요청 (선택) 예: 증명 위주, 그래프 해석"
+                                        className="flex-1 min-w-0 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 bg-white"
+                                        disabled={isGeneratingQuiz}
+                                    />
+                                    <button
+                                        onClick={handleGenerateQuiz}
+                                        className="bg-indigo-600 text-white px-5 py-2 rounded-lg text-sm hover:bg-indigo-700 font-bold shadow-sm min-w-[80px] disabled:opacity-50 transition-colors"
+                                        disabled={scopePageCount === 0 || isGeneratingQuiz}
+                                        title={scopePageCount === 0 ? '범위 안에 분석된 슬라이드가 없습니다' : undefined}
+                                    >
+                                        {isGeneratingQuiz ? '생성중...' : '문제 만들기'}
+                                    </button>
+                                </div>
+                                <p className="text-[11px] text-slate-400">
+                                    {scopePageCount === 0
+                                        ? (quizScope === 'slide' ? '이 슬라이드를 먼저 분석해야 문제를 만들 수 있습니다.' : '범위 안에 분석된 슬라이드가 없습니다.')
+                                        : `분석된 슬라이드 ${scopePageCount}장 기준으로 출제합니다.`}
+                                </p>
                             </div>
                             <div id="quiz-container" className="flex-1 overflow-y-auto px-1" style={{ fontSize: `${fontSize}px` }}>
                                 {isGeneratingQuiz && (
@@ -831,7 +904,7 @@ ${question}`;
                                         </div>
                                         {generatedQuiz && <p className="text-xs text-red-500 font-bold mb-3">{generatedQuiz}</p>}
                                         <p className="font-bold text-slate-600 mb-2">지능형 퀴즈 엔진이 대기 중입니다</p>
-                                        <p className="text-xs leading-relaxed">{isAnalyzed ? '상단의 입력창에 원하는 문제 수나 난이도를 입력하고 [생성] 버튼을 눌러보세요.' : '먼저 이 슬라이드를 분석해야 퀴즈를 만들 수 있습니다.'}<br/>슬라이드 분석과 강의록을 바탕으로 객관식 문제가 출제됩니다.</p>
+                                        <p className="text-xs leading-relaxed">{scopePageCount > 0 ? '위에서 범위·난이도·문항 수·유형을 고르고 [문제 만들기]를 눌러보세요.' : '먼저 슬라이드를 분석해야 퀴즈를 만들 수 있습니다.'}<br/>더 구체적으로 원하면 추가 요청 칸에 입력하세요. 슬라이드 분석과 강의록을 바탕으로 객관식 문제가 출제됩니다.</p>
                                         
                                         <div className="mt-10 grid grid-cols-2 gap-3 w-full max-w-sm">
                                             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-left">

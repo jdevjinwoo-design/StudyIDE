@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSlideStore } from '@/store/useSlideStore';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { apiManager } from '@/services/apiQueue';
@@ -539,7 +540,7 @@ ${question}`;
                                     <div className="text-center text-slate-400 mt-10 flex flex-col items-center">
                                         <i className="fa-regular fa-folder-open text-3xl mb-3 text-slate-300"></i>
                                         <div className="text-sm mt-2 mb-6">
-                                            <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+                                            <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]} rehypePlugins={[rehypeKatex]}>
                                                 {currentData.summary}
                                             </ReactMarkdown>
                                         </div>
@@ -554,7 +555,7 @@ ${question}`;
                                         )}
                                     </div>
                                 ) : (
-                                    <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+                                    <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]} rehypePlugins={[rehypeKatex]}>
                                     {finalMarkdown}
                                     </ReactMarkdown>
                                 )}
@@ -634,7 +635,7 @@ ${question}`;
                                             className="bg-slate-100 text-slate-800 p-4 rounded-2xl rounded-tl-none max-w-[90%] shadow-sm border border-slate-200 markdown-body leading-relaxed"
                                             style={{ fontSize: `${fontSize}px` }}
                                         >
-                                                <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+                                                <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]} rehypePlugins={[rehypeKatex]}>
                                                     {thread.answer}
                                                 </ReactMarkdown>
                                                 <div className="text-[9px] text-slate-400 mt-2 text-right">AI Assistant</div>
@@ -771,7 +772,7 @@ ${question}`;
                                                     </span>
                                                     <div>
                                                         <h4 className="font-bold text-slate-800 leading-snug">
-                                                            <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{q.question}</ReactMarkdown>
+                                                            <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]} rehypePlugins={[rehypeKatex]}>{q.question}</ReactMarkdown>
                                                         </h4>
                                                         <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 mt-1 block">
                                                             {q.type === 'multiple' ? '객관식' : '서술형'}
@@ -890,7 +891,7 @@ ${question}`;
                                                     지능형 학습 취약점 리포트
                                                 </h3>
                                                 <div className="markdown-body !text-slate-300 !bg-transparent !p-0 text-sm leading-relaxed prose-invert">
-                                                    <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+                                                    <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]} rehypePlugins={[rehypeKatex]}>
                                                         {weaknessReport}
                                                     </ReactMarkdown>
                                                 </div>

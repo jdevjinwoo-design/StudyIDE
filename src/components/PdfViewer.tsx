@@ -263,17 +263,25 @@ export default function PdfViewer() {
     }
   };
 
+  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handlePageDoubleClick = (e: React.MouseEvent) => {
     const c = containerRef.current;
     if (!c) return;
+    if (clickTimerRef.current) { clearTimeout(clickTimerRef.current); clickTimerRef.current = null; }
     window.getSelection()?.removeAllRanges();
     const cr = c.getBoundingClientRect();
     zoomTo(zoomRef.current < 1.75 ? 2 : 1, e.clientX - cr.left, e.clientY - cr.top);
   };
 
   const handlePageClick = (e: React.MouseEvent<HTMLElement>) => {
-    if (suppressClickRef.current || zoomRef.current > 1.001) return;
-    e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (suppressClickRef.current || zoomRef.current > 1.001 || e.detail > 1) return;
+    // 더블클릭(확대)과 겹치지 않도록 잠깐 기다렸다가 가운데로 이동
+    const el = e.currentTarget;
+    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    clickTimerRef.current = setTimeout(() => {
+      clickTimerRef.current = null;
+      if (zoomRef.current <= 1.001) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 250);
   };
 
 
@@ -516,7 +524,7 @@ export default function PdfViewer() {
           ref={containerRef} 
           id="pdf-scroll-container" 
           className="flex-1 overflow-auto relative bg-slate-100/50 overscroll-contain"
-          style={{ touchAction: 'pan-x pan-y', cursor: canPan ? (isPanning ? 'grabbing' : 'grab') : undefined, userSelect: isPanning ? 'none' : undefined }}
+          style={{ scrollbarGutter: 'stable', touchAction: 'pan-x pan-y', cursor: canPan ? (isPanning ? 'grabbing' : 'grab') : undefined, userSelect: isPanning ? 'none' : undefined }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}

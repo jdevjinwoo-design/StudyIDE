@@ -133,8 +133,10 @@ export default function PdfViewer() {
     if (!el) return;
     const cr = c.getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    c.scrollLeft = r.left - cr.left + c.scrollLeft + a.fx * r.width - a.ax;
-    c.scrollTop = r.top - cr.top + c.scrollTop + a.fy * r.height - a.ay;
+    const sl = r.left - cr.left + c.scrollLeft + a.fx * r.width - a.ax;
+    const st = r.top - cr.top + c.scrollTop + a.fy * r.height - a.ay;
+    if (Number.isFinite(sl)) c.scrollLeft = sl;
+    if (Number.isFinite(st)) c.scrollTop = st;
   }, [zoom]);
 
   // Ctrl/⌘ + 휠, 트랙패드 핀치 → 커서 위치 기준 확대. 일반 휠은 평소처럼 스크롤.
@@ -179,6 +181,22 @@ export default function PdfViewer() {
     };
     const onTouchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
 
+    // Safari 트랙패드 핀치 (Safari는 Ctrl+휠 대신 gesture 이벤트를 보냄)
+    let gesture: { z0: number } | null = null;
+    type GestureLike = Event & { scale: number; clientX: number; clientY: number };
+    const onGestureStart = (e: Event) => { e.preventDefault(); gesture = { z0: zoomRef.current }; };
+    const onGestureChange = (e: Event) => {
+      if (!gesture) return;
+      e.preventDefault();
+      const g = e as GestureLike;
+      const cr = c.getBoundingClientRect();
+      zoomTo(gesture.z0 * g.scale, g.clientX - cr.left, g.clientY - cr.top);
+    };
+    const onGestureEnd = (e: Event) => { e.preventDefault(); gesture = null; };
+    c.addEventListener('gesturestart', onGestureStart, { passive: false });
+    c.addEventListener('gesturechange', onGestureChange, { passive: false });
+    c.addEventListener('gestureend', onGestureEnd, { passive: false });
+
     c.addEventListener('wheel', onWheel, { passive: false });
     c.addEventListener('touchstart', onTouchStart, { passive: false });
     c.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -187,6 +205,9 @@ export default function PdfViewer() {
     return () => {
       if (raf) cancelAnimationFrame(raf);
       c.removeEventListener('wheel', onWheel);
+      c.removeEventListener('gesturestart', onGestureStart);
+      c.removeEventListener('gesturechange', onGestureChange);
+      c.removeEventListener('gestureend', onGestureEnd);
       c.removeEventListener('touchstart', onTouchStart);
       c.removeEventListener('touchmove', onTouchMove);
       c.removeEventListener('touchend', onTouchEnd);

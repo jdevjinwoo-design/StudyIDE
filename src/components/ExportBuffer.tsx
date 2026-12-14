@@ -2,6 +2,7 @@
 
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
@@ -108,7 +109,7 @@ export const ExportBuffer = ({ projectName, pageNum, slideImg, analysisText, glo
                         style={{ maxHeight: isPdfMode ? 'none' : '600px' }}
                     >
                         <ReactMarkdown 
-                            remarkPlugins={[remarkMath]} 
+                            remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]} 
                             rehypePlugins={[rehypeKatex]}
                             components={{
                                h1: ({node, ...props}) => <h2 className="text-xl font-extrabold mt-4 mb-3 border-b pb-2" style={{ color: '#1e293b', borderColor: '#f1f5f9' }} {...props} />,

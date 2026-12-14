@@ -708,8 +708,8 @@ ${question}`;
                                 className={`flex-1 py-1.5 text-sm rounded transition-colors disabled:opacity-40 ${quizMode === 'report' ? 'font-bold bg-white text-blue-600 shadow-sm' : 'font-medium text-slate-500 hover:text-slate-700'}`}
                             >오답 리포트</button>
                         </div>
-                        <div className="flex-1 flex flex-col h-full overflow-hidden w-full">
-                            <div className="mb-4 shrink-0 space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain w-full pr-1">
+                            <div className="mb-4 space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
                                 {([
                                     ['범위', QUIZ_SCOPES.map(o => ({ key: o.value, label: o.label, on: quizScope === o.value, set: () => setQuizScope(o.value) }))],
                                     ['난이도', QUIZ_LEVELS.map(l => ({ key: l, label: l, on: quizLevel === l, set: () => setQuizLevel(l) }))],
@@ -755,7 +755,7 @@ ${question}`;
                                         : `분석된 슬라이드 ${scopePageCount}장 기준으로 출제합니다.`}
                                 </p>
                             </div>
-                            <div id="quiz-container" className="flex-1 overflow-y-auto px-1" style={{ fontSize: `${fontSize}px` }}>
+                            <div id="quiz-container" className="px-1" style={{ fontSize: `${fontSize}px` }}>
                                 {isGeneratingQuiz && (
                                     <div className="flex flex-col items-center justify-center text-slate-400 mt-16">
                                         <div style={{ border: '3px solid #e2e8f0', borderTop: '3px solid #6366f1', borderRadius: '50%', width: '24px', height: '24px', animation: 'spin 1s linear infinite' }}></div>
@@ -805,7 +805,7 @@ ${question}`;
                                                                     <span className={`w-5 h-5 rounded-full flex items-center justify-center mr-3 text-[10px] ${isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
                                                                         {quizSubmitted && isCorrect ? <i className="fa-solid fa-check"></i> : (optIdx + 1)}
                                                                     </span>
-                                                                    {opt}
+                                                                    <span className="flex-1">{opt.replace(/^\s*(?:[①-⑩]\s*|\(?\d{1,2}[.)]\s+)/, '')}</span>
                                                                 </button>
                                                             );
                                                         })}
